@@ -1,5 +1,5 @@
 // Database schema for the TCG store app.
-// Postgres in every environment (local dev uses a local Postgres; production uses Render Postgres).
+// Postgres: Neon in production (pooled + direct URLs); any Postgres locally.
 
 generator client {
   provider = "prisma-client-js"
@@ -7,7 +7,10 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Pooled connection (Neon "-pooler" host) for normal app traffic.
+  url       = env("DATABASE_URL")
+  // Direct connection for `prisma migrate` (PgBouncer can't run migrations).
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 // ---------------------------------------------------------------------------

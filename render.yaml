@@ -16,9 +16,12 @@ services:
         value: production
       - key: SCOPES
         value: read_products,write_products,read_inventory,write_inventory,read_locations
-      # Neon connection string (Neon dashboard > Connect), e.g.
-      # postgresql://USER:PASSWORD@HOST.neon.tech/neondb?sslmode=require
+      # Neon "tcgpass" project, branch production (Neon dashboard > Connect).
+      # Pooled string (host contains "-pooler") for the app's queries:
       - key: DATABASE_URL
+        sync: false
+      # Direct string (same, without "-pooler") for database migrations:
+      - key: DATABASE_URL_UNPOOLED
         sync: false
       # From the Shopify Dev Dashboard (app > Settings > Credentials).
       - key: SHOPIFY_API_KEY
