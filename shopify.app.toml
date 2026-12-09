@@ -1,12 +1,15 @@
 # This file stores configurations for your Shopify app.
-client_id = ""
-name = "Cartes TCG"
-application_url = "https://example.com"
+client_id = "66c4ade88af5a79585c6cfa24780034f"
+name = "TCGPass"
+application_url = "https://tcgpass-b6su.onrender.com"
 embedded = true
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "read_products,write_products,read_inventory,write_inventory,read_locations"
+
+[auth]
+redirect_urls = [ "https://tcgpass-b6su.onrender.com/auth/callback" ]
 
 [webhooks]
 api_version = "2026-10"
