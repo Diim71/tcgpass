@@ -275,7 +275,7 @@ beforeAll(async () => {
       shop: SHOP,
       productLineId: lineId,
       enabled: true,
-      settings: { ...DEFAULT_PRICING, approvalPct: 30 },
+      settings: { ...DEFAULT_PRICING, approvalPct: 30 } as object,
     },
   });
   await addProduct(1, 13.99, 990_000_301); // +3.6% -> applied
@@ -378,7 +378,7 @@ describe("price update run", () => {
   it("the daily run leaves out lines with the daily update turned off", async () => {
     await prisma.pricingProfile.update({
       where: { productLineId: lineId },
-      data: { settings: { ...DEFAULT_PRICING, runDaily: false } },
+      data: { settings: { ...DEFAULT_PRICING, runDaily: false } as object },
     });
     const shopify = fakeShopify();
     const r = await runPricing(shopify.admin, SHOP, { trigger: "SCHEDULE" });
