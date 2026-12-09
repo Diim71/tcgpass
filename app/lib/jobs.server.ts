@@ -14,6 +14,8 @@ export const JOB_LABELS: Record<string, string> = {
   IMPORT_CATALOG: "Import card catalog",
   MATCH_LISTINGS: "Match existing listings to the catalog",
   CREATE_PRODUCTS: "Create products",
+  UPDATE_PRICES: "Update prices",
+  APPLY_PRICE_CHANGES: "Apply approved price changes",
 };
 
 export interface EnqueueOptions {

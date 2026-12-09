@@ -9,14 +9,18 @@ import { onRequest } from "../lib/runner.server";
 function authorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
-  const given = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const given = (request.headers.get("authorization") ?? "").replace(
+    /^Bearer\s+/i,
+    "",
+  );
   const a = Buffer.from(given);
   const b = Buffer.from(secret);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  if (!authorized(request)) return new Response("Unauthorized", { status: 401 });
+  if (!authorized(request))
+    return new Response("Unauthorized", { status: 401 });
   onRequest();
 
   const shops = await prisma.session.findMany({
@@ -25,11 +29,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     select: { shop: true },
   });
   for (const { shop } of shops) {
-    await enqueueJob(shop, "SYNC_PRODUCTS", { mode: "recent" }, {
-      dedupe: true,
-      label: "Nightly catch-up sync",
-      createdBy: "cron",
-    });
+    await enqueueJob(
+      shop,
+      "SYNC_PRODUCTS",
+      { mode: "recent" },
+      {
+        dedupe: true,
+        label: "Nightly catch-up sync",
+        createdBy: "cron",
+      },
+    );
+    // Daily repricing runs after the sync (jobs run in the order they were queued).
+    if (await prisma.pricingProfile.count({ where: { shop, enabled: true } })) {
+      await enqueueJob(
+        shop,
+        "UPDATE_PRICES",
+        { trigger: "SCHEDULE" },
+        {
+          dedupe: true,
+          label: "Daily price update",
+          createdBy: "cron",
+        },
+      );
+    }
   }
   return Response.json({ queued: shops.length });
 };

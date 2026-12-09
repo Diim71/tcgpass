@@ -13,6 +13,7 @@ import { importCatalog } from "./catalog/import.server";
 import { matchExistingListings } from "./catalog/match.server";
 import { createProducts, type CreateRequest } from "./catalog/create.server";
 import { refreshUsdCad } from "./fx.server";
+import { decidePending, runPricing } from "./pricing/run.server";
 import { GAME_LABELS } from "./catalog/templates";
 
 export const jobHandlers: Record<string, JobHandler> = {
@@ -116,6 +117,94 @@ export const jobHandlers: Record<string, JobHandler> = {
         (r.duplicates.length
           ? `, ${r.duplicates.length} duplicate listings found`
           : ""),
+      result: { ...r },
+    };
+  },
+
+  async UPDATE_PRICES(ctx) {
+    const p = ctx.job.payload as {
+      trigger?: "MANUAL" | "SCHEDULE";
+      dryRun?: boolean;
+      productLineIds?: string[];
+    };
+    const { admin } = await unauthenticated.admin(ctx.shop);
+    const {
+      runId,
+      counts: c,
+      lines,
+    } = await runPricing(
+      admin,
+      ctx.shop,
+      {
+        trigger: p.trigger ?? "MANUAL",
+        dryRun: p.dryRun,
+        productLineIds: p.productLineIds,
+        createdBy: ctx.job.createdBy,
+      },
+      (done, total, message) => ctx.progress(done, total, message),
+    );
+    if (lines === 0)
+      return {
+        status: "SKIPPED",
+        message: "No product line has automatic pricing turned on",
+        result: { runId },
+      };
+    const parts = p.dryRun
+      ? [`Preview: ${c.preview} prices would change`]
+      : [
+          `${c.applied} prices updated`,
+          ...(c.pending
+            ? [`${c.pending} big changes waiting for approval`]
+            : []),
+        ];
+    parts.push(`${c.unchanged} unchanged`);
+    if (c.locked) parts.push(`${c.locked} locked`);
+    if (c.noPrice)
+      parts.push(`${c.noPrice} without a TCGplayer price (left as is)`);
+    if (c.notLinked) parts.push(`${c.notLinked} not linked to the catalog`);
+    if (c.failed) parts.push(`${c.failed} failed`);
+    if (!p.dryRun)
+      await logActivity(
+        ctx.shop,
+        ctx.job.createdBy ?? "system",
+        "pricing.run",
+        `Price update: ${c.applied} changed, ${c.pending} waiting for approval`,
+        {
+          runId,
+          ...c,
+        },
+      );
+    return {
+      status: c.failed ? "COMPLETED_WITH_ERRORS" : "SUCCEEDED",
+      message: parts.join(", "),
+      result: { runId, ...c },
+    };
+  },
+
+  async APPLY_PRICE_CHANGES(ctx) {
+    const p = ctx.job.payload as { ids: string[] | "ALL"; approve: boolean };
+    const { admin } = await unauthenticated.admin(ctx.shop);
+    const r = await decidePending(
+      admin,
+      ctx.shop,
+      p.ids,
+      p.approve,
+      ctx.job.createdBy ?? "system",
+    );
+    await logActivity(
+      ctx.shop,
+      ctx.job.createdBy ?? "system",
+      p.approve ? "pricing.approved" : "pricing.rejected",
+      p.approve
+        ? `Approved ${r.applied} price changes`
+        : `Rejected ${r.rejected} price changes`,
+      { ...r },
+    );
+    return {
+      status: r.failed ? "COMPLETED_WITH_ERRORS" : "SUCCEEDED",
+      message: p.approve
+        ? `${r.applied} applied${r.rejected ? `, ${r.rejected} locked (not changed)` : ""}${r.failed ? `, ${r.failed} failed` : ""}`
+        : `${r.rejected} rejected`,
       result: { ...r },
     };
   },

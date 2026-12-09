@@ -279,3 +279,72 @@ model ExchangeRate {
   asOf      DateTime
   updatedAt DateTime @updatedAt
 }
+
+// ---------------------------------------------------------------------------
+// Retail pricing (Phase 2)
+// ---------------------------------------------------------------------------
+
+// Automatic pricing settings for one product line.
+model PricingProfile {
+  id            String   @id @default(cuid())
+  shop          String
+  productLineId String   @unique
+  enabled       Boolean  @default(false) // included in "Update prices" and the daily run
+  settings      Json // see app/lib/pricing/engine.ts (PricingSettings)
+  updatedAt     DateTime @updatedAt
+
+  @@index([shop])
+}
+
+// A variant whose price the app must not change.
+model PriceLock {
+  variantId String   @id
+  shop      String
+  productId String
+  lockedBy  String?
+  reason    String? // MANUAL_PRICE | LOCKED
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+// One "Update prices" run (manual or daily).
+model PricingRun {
+  id         String        @id @default(cuid())
+  shop       String
+  trigger    String // MANUAL | SCHEDULE
+  dryRun     Boolean       @default(false)
+  status     String        @default("RUNNING") // RUNNING | DONE | FAILED
+  counts     Json          @default("{}")
+  createdBy  String?
+  startedAt  DateTime      @default(now())
+  finishedAt DateTime?
+  changes    PriceChange[]
+
+  @@index([shop, startedAt])
+}
+
+// A computed price change and what happened to it.
+model PriceChange {
+  id        String     @id @default(cuid())
+  shop      String
+  runId     String
+  run       PricingRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  productId String
+  variantId String
+  title     String
+  oldPrice  Decimal    @db.Decimal(12, 2)
+  newPrice  Decimal    @db.Decimal(12, 2)
+  changePct Decimal?   @db.Decimal(8, 2)
+  basis     Json // source, USD price, rate, rule name, condition %...
+  // PREVIEW (dry run) | PENDING (needs approval) | APPLIED | REJECTED | FAILED | SUPERSEDED
+  status    String
+  error     String?
+  decidedBy String?
+  createdAt DateTime   @default(now())
+  appliedAt DateTime?
+
+  @@index([shop, status])
+  @@index([runId])
+  @@index([variantId])
+}
