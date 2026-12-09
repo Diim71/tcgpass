@@ -108,7 +108,14 @@ Phases 0 → 3 give you a working "StorePass core" (catalog, automated pricing, 
 
 Each phase is several focused working sessions. Phase 3 is the largest. I'll build one phase at a time, push it to a GitHub repo, and you test it on a dev store before we move on.
 
-## 5. What I need from you before starting
+## 5. Decisions so far
+
+- Games: Pokémon and One Piece first.
+- Store: Les Cartes Fantastiques (live store, Shopify POS in-store).
+- Hosting: Render free web service + Neon free Postgres. Code: github.com/Diim71/tcgpass.
+- Trade-in payouts: **both store credit and cash**. Customers choose at checkout (credit pays a bonus %); staff can change it at review. Store credit goes to the customer's Shopify store credit account; cash payouts are recorded with who paid and when. Cash % and credit bonus % start as placeholders you set in Buylist settings.
+
+## 6. What I needed from you before starting
 
 1. **Which games and products?** For example: MTG singles, Pokémon singles, sealed product, Lorcana, One Piece, Yu-Gi-Oh!. This sets which card data I import first.
 2. **A Shopify Partner account (free) and a development store** for testing. Installing on your live store comes at the end, with your OK.

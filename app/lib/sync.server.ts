@@ -30,14 +30,30 @@ export async function gql<T = any>(
   query: string,
   variables?: Record<string, unknown>,
 ): Promise<T> {
-  const res = await admin.graphql(query, variables ? { variables } : undefined);
-  const json = await res.json();
-  if (json.errors?.length) {
-    throw new Error(
-      `Shopify GraphQL error: ${JSON.stringify(json.errors).slice(0, 500)}`,
-    );
+  // Shopify answers THROTTLED when the app's query budget runs out; it refills
+  // within seconds, so wait and try again.
+  for (let attempt = 0; ; attempt++) {
+    let json: { data?: unknown; errors?: unknown[] };
+    try {
+      const res = await admin.graphql(query, variables ? { variables } : undefined);
+      json = await res.json();
+    } catch (err) {
+      if (attempt < 6 && /throttled/i.test(String((err as Error)?.message ?? err))) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+    if (json.errors?.length) {
+      const text = JSON.stringify(json.errors);
+      if (attempt < 6 && /THROTTLED/i.test(text)) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw new Error(`Shopify GraphQL error: ${text.slice(0, 500)}`);
+    }
+    return json.data as T;
   }
-  return json.data as T;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

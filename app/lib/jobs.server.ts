@@ -11,6 +11,9 @@ export const JOB_LABELS: Record<string, string> = {
   SYNC_COLLECTIONS: "Sync collections",
   SYNC_LOCATIONS: "Sync locations",
   ASSIGN_PRODUCT_LINES: "Assign product lines",
+  IMPORT_CATALOG: "Import card catalog",
+  MATCH_LISTINGS: "Match existing listings to the catalog",
+  CREATE_PRODUCTS: "Create products",
 };
 
 export interface EnqueueOptions {

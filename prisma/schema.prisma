@@ -6,7 +6,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   // Pooled connection (Neon "-pooler" host) for normal app traffic.
   url       = env("DATABASE_URL")
   // Direct connection for `prisma migrate` (PgBouncer can't run migrations).
@@ -40,35 +40,35 @@ model Session {
 // Per-shop state
 // ---------------------------------------------------------------------------
 model ShopState {
-  shop                 String    @id
-  productsSyncedAt     DateTime?
-  collectionsSyncedAt  DateTime?
-  locationsSyncedAt    DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  shop                String    @id
+  productsSyncedAt    DateTime?
+  collectionsSyncedAt DateTime?
+  locationsSyncedAt   DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 }
 
 // A product line groups Shopify products that share pricing / buylist rules,
 // e.g. "Pokémon Singles" or "One Piece Sealed". Every other module (pricing,
 // buylist, catalog) is configured per product line.
 model ProductLine {
-  id           String    @id @default(cuid())
-  shop         String
-  name         String
-  game         String    @default("OTHER") // POKEMON | ONE_PIECE | OTHER
-  kind         String    @default("SINGLES") // SINGLES | SEALED | ACCESSORIES | OTHER
+  id            String    @id @default(cuid())
+  shop          String
+  name          String
+  game          String    @default("OTHER") // POKEMON | ONE_PIECE | OTHER
+  kind          String    @default("SINGLES") // SINGLES | SEALED | ACCESSORIES | OTHER
   // Matching rules. A product belongs to the first active line (lowest priority
   // number) whose rules all pass. Empty lists mean "don't filter on this".
-  productTypes String[]  @default([])
-  includeTags  String[]  @default([])
-  excludeTags  String[]  @default([])
-  skuPrefix    String?
+  productTypes  String[]  @default([])
+  includeTags   String[]  @default([])
+  excludeTags   String[]  @default([])
+  skuPrefix     String?
   titleContains String?
-  priority     Int       @default(100)
-  isActive     Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  products     Product[]
+  priority      Int       @default(100)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  products      Product[]
 
   @@index([shop])
 }
@@ -77,20 +77,20 @@ model ProductLine {
 // Mirror of the shop's Shopify catalog (kept current by bulk sync + webhooks)
 // ---------------------------------------------------------------------------
 model Product {
-  id              String       @id // Shopify GID, e.g. gid://shopify/Product/123
-  shop            String
-  title           String
-  handle          String
-  productType     String       @default("")
-  vendor          String       @default("")
-  tags            String[]     @default([])
-  status          String       @default("ACTIVE")
-  imageUrl        String?
+  id               String       @id // Shopify GID, e.g. gid://shopify/Product/123
+  shop             String
+  title            String
+  handle           String
+  productType      String       @default("")
+  vendor           String       @default("")
+  tags             String[]     @default([])
+  status           String       @default("ACTIVE")
+  imageUrl         String?
   shopifyUpdatedAt DateTime?
-  syncedAt        DateTime     @default(now())
-  productLineId   String?
-  productLine     ProductLine? @relation(fields: [productLineId], references: [id], onDelete: SetNull)
-  variants        Variant[]
+  syncedAt         DateTime     @default(now())
+  productLineId    String?
+  productLine      ProductLine? @relation(fields: [productLineId], references: [id], onDelete: SetNull)
+  variants         Variant[]
 
   @@index([shop])
   @@index([shop, productLineId])
@@ -178,4 +178,104 @@ model ActivityLog {
   createdAt DateTime @default(now())
 
   @@index([shop, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Card catalog (shared by all shops). Imported from TCGCSV, a daily mirror of
+// TCGplayer's catalog and prices. Prices are in USD.
+// ---------------------------------------------------------------------------
+model CatalogGame {
+  game       String    @id // POKEMON | ONE_PIECE
+  importedAt DateTime?
+  pricesAt   DateTime?
+  setCount   Int       @default(0)
+  cardCount  Int       @default(0)
+}
+
+model CatalogSet {
+  id               Int           @id // TCGplayer groupId
+  game             String
+  name             String // display name, e.g. "Delta Reign" (code prefix removed)
+  fullName         String // as TCGplayer names it, e.g. "ME06: Delta Reign"
+  code             String? // e.g. "DLR" / "OP18"
+  publishedOn      DateTime?
+  isSupplemental   Boolean       @default(false)
+  cardCount        Int           @default(0)
+  sourceModifiedOn DateTime?
+  importedAt       DateTime      @default(now())
+  cards            CatalogCard[]
+
+  @@index([game, publishedOn])
+}
+
+model CatalogCard {
+  id         Int               @id // TCGplayer productId
+  game       String
+  setId      Int
+  set        CatalogSet        @relation(fields: [setId], references: [id], onDelete: Cascade)
+  name       String // card name without the number, e.g. "Masquerain"
+  number     String? // e.g. "003/103" or "OP18-021"
+  rarity     String?
+  cardType   String?
+  isSealed   Boolean           @default(false)
+  imageUrl   String?
+  url        String?
+  releasedOn DateTime?
+  searchText String // normalized name + number, for search
+  details    Json              @default("{}") // other TCGplayer attributes
+  printings  CatalogPrinting[]
+
+  @@index([game, setId])
+}
+
+// One finish of a card (Normal, Holofoil, Reverse Holofoil, Foil...) with its prices.
+model CatalogPrinting {
+  cardId         Int
+  card           CatalogCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  finish         String
+  lowPrice       Decimal?    @db.Decimal(12, 2)
+  midPrice       Decimal?    @db.Decimal(12, 2)
+  highPrice      Decimal?    @db.Decimal(12, 2)
+  marketPrice    Decimal?    @db.Decimal(12, 2)
+  directLowPrice Decimal?    @db.Decimal(12, 2)
+  updatedAt      DateTime    @default(now())
+
+  @@id([cardId, finish])
+}
+
+// Product creation settings, per shop, game and kind (singles / sealed).
+model ProductTemplate {
+  id        String   @id @default(cuid())
+  shop      String
+  game      String
+  kind      String   @default("SINGLES")
+  settings  Json
+  updatedAt DateTime @updatedAt
+
+  @@unique([shop, game, kind])
+}
+
+// Which Shopify product/variant sells a catalog card in a given finish and condition.
+model CatalogLink {
+  id        String   @id @default(cuid())
+  shop      String
+  cardId    Int
+  finish    String
+  condition String // NM, LP, MP, HP, DMG; "" for sealed
+  productId String
+  variantId String?
+  source    String // CREATED (by this app) | IMPORTED (an existing listing matched to the catalog)
+  warning   String? // e.g. FINISH when the finish had to be guessed
+  createdAt DateTime @default(now())
+
+  @@unique([shop, cardId, finish, condition])
+  @@index([shop, productId])
+}
+
+// Daily exchange rate used to convert catalog prices (USD) to the store currency.
+model ExchangeRate {
+  pair      String   @id // e.g. USDCAD
+  rate      Decimal  @db.Decimal(12, 6)
+  asOf      DateTime
+  updatedAt DateTime @updatedAt
 }
