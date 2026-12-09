@@ -250,3 +250,47 @@ describe("create products without duplicates", () => {
     );
   });
 });
+
+describe("look-alike safety net", () => {
+  it("does not create a card that an unmatched listing seems to sell already", async () => {
+    // Title the matcher can't link (unknown set name), but same card name, number and condition.
+    await prisma.product.create({
+      data: {
+        id: "gid://shopify/Product/700",
+        shop: SHOP,
+        title: "Pokémon TCG - Otherling - 020/086 - Mystery Box Exclusive - HP",
+        handle: "odd-otherling",
+        tags: ["HP"],
+        variants: {
+          create: [
+            {
+              id: "gid://shopify/ProductVariant/700",
+              shop: SHOP,
+              sku: "X700",
+              price: 1,
+            },
+          ],
+        },
+      },
+    });
+    const shopify = fakeShopify();
+    const r = await createProducts(shopify.admin, SHOP, {
+      game: "POKEMON",
+      kind: "SINGLES",
+      cardIds: [CARD_B],
+      conditions: ["HP", "DMG"],
+      finishes: null,
+    });
+    expect(r.possibleDuplicates).toEqual([
+      {
+        planned: expect.stringContaining("Otherling"),
+        existing:
+          "Pokémon TCG - Otherling - 020/086 - Mystery Box Exclusive - HP",
+      },
+    ]);
+    expect(r.created).toBe(1); // DMG is created, HP is not
+    expect(shopify.calls.filter((c) => c.startsWith("create:"))).toEqual([
+      `create:pkm-${CARD_B}-h-dmg`,
+    ]);
+  });
+});

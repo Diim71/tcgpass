@@ -19,6 +19,7 @@ import {
 } from "../sync.server";
 import { usdToStoreRate } from "../fx.server";
 import { matchExistingListings, type MatchResult } from "./match.server";
+import { findLookalike, indexUnlinked } from "./listingMatch";
 import {
   linkKey,
   planProducts,
@@ -40,6 +41,8 @@ export interface CreateResult {
   skippedExisting: number; // already sold in the store (matched or created earlier)
   foundInShopify: number; // product with the same handle already in Shopify (e.g. job retried)
   skuConflicts: number; // SKU already used by another product: not created
+  /** Skipped because an existing listing that couldn't be matched for sure looks like the same card. */
+  possibleDuplicates: { planned: string; existing: string }[];
   missingPrice: number; // priced at the minimum because TCGplayer has no price
   published: boolean;
   errors: string[];
@@ -96,14 +99,46 @@ export async function buildPlan(shop: string, req: CreateRequest) {
     where: { shop_game_kind: { shop, game: req.game, kind: req.kind } },
   });
   const settings = withDefaults(req.game, req.kind, template?.settings);
-  const [cards, links, usdToStore] = await Promise.all([
+  const [cards, links, usdToStore, linkedIds] = await Promise.all([
     loadPlanCards(req.cardIds),
     loadLinks(shop, req.cardIds),
     usdToStoreRate(),
+    prisma.catalogLink.findMany({
+      where: { shop },
+      select: { productId: true },
+      distinct: ["productId"],
+    }),
   ]);
+  const plan = planProducts(cards, settings, req, { usdToStore, links });
+
+  // Safety net for listings the matcher couldn't link with certainty: if one
+  // has the same card name, number and condition, don't risk a duplicate.
+  const unlinked = await prisma.product.findMany({
+    where: { shop, id: { notIn: linkedIds.map((l) => l.productId) } },
+    select: { title: true, tags: true },
+  });
+  const lookalikes = indexUnlinked(unlinked);
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const possibleDuplicates: { planned: string; existing: string }[] = [];
+  const products = plan.products.filter((p) => {
+    const card = byId.get(p.cardId);
+    if (!card || card.isSealed) return true;
+    p.variants = p.variants.filter((v) => {
+      const twin = findLookalike(card, v.condition, lookalikes);
+      if (twin)
+        possibleDuplicates.push({
+          planned: `${p.title}${p.variants.length > 1 ? ` (${v.finish} ${v.condition})` : ""}`,
+          existing: twin.title,
+        });
+      return !twin;
+    });
+    return p.variants.length > 0;
+  });
   return {
     settings,
-    ...planProducts(cards, settings, req, { usdToStore, links }),
+    products,
+    skippedExisting: plan.skippedExisting,
+    possibleDuplicates,
     usdToStore,
   };
 }
@@ -179,7 +214,8 @@ export async function createProducts(
 ): Promise<CreateResult> {
   // 1. Match existing listings first, so cards the store already sells are skipped.
   const matching = await matchExistingListings(shop, req.game);
-  const { settings, products, skippedExisting } = await buildPlan(shop, req);
+  const { settings, products, skippedExisting, possibleDuplicates } =
+    await buildPlan(shop, req);
 
   const result: CreateResult = {
     requestedCards: req.cardIds.length,
@@ -188,6 +224,7 @@ export async function createProducts(
     skippedExisting,
     foundInShopify: 0,
     skuConflicts: 0,
+    possibleDuplicates,
     missingPrice: 0,
     published: false,
     errors: [],

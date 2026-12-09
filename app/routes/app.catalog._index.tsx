@@ -315,6 +315,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         products: plan.products.length,
         variants: plan.products.reduce((n, p) => n + p.variants.length, 0),
         skippedExisting: plan.skippedExisting,
+        possibleDuplicates: plan.possibleDuplicates.slice(0, 10),
+        possibleDuplicateCount: plan.possibleDuplicates.length,
         missingPrice: plan.products.reduce(
           (n, p) => n + p.variants.filter((v) => v.missingPrice).length,
           0,
@@ -522,11 +524,26 @@ export default function Catalog() {
                 />
                 <input type="hidden" name="intent" value="create" />
                 <s-stack direction="block" gap="base">
+                  {preview.possibleDuplicateCount > 0 && (
+                    <s-banner tone="warning">
+                      {preview.possibleDuplicateCount} will not be created
+                      because an existing listing looks like the same card (same
+                      name, number and condition) but couldn’t be matched for
+                      sure. Fix or delete that listing, then use “Re-match
+                      existing listings”.
+                      <s-unordered-list>
+                        {preview.possibleDuplicates.map((d) => (
+                          <s-list-item key={d.planned}>
+                            {d.planned} → already: {d.existing}
+                          </s-list-item>
+                        ))}
+                      </s-unordered-list>
+                    </s-banner>
+                  )}
                   {preview.products === 0 ? (
                     <s-banner tone="info">
-                      Nothing to create: your store already sells all{" "}
-                      {preview.skippedExisting} card, finish and condition
-                      combinations for these {preview.cards} cards.
+                      Nothing to create: your store already sells these cards in
+                      the conditions and finishes you picked.
                     </s-banner>
                   ) : (
                     <s-paragraph>

@@ -182,3 +182,51 @@ export function matchListing(
   }
   return { match: { cardId: card.id, finish, condition, warnings } };
 }
+
+export interface UnlinkedListing {
+  title: string;
+  numbers: string[];
+  condition: Condition | null;
+  text: string;
+}
+
+/**
+ * Safety net for listings the matcher couldn't link with certainty: does any
+ * of them look like this card in this condition (same name and number)?
+ * Used to skip creating a product that might duplicate one.
+ */
+export function findLookalike(
+  card: { name: string; number: string | null },
+  condition: string,
+  byNumber: Map<string, UnlinkedListing[]>,
+): UnlinkedListing | null {
+  if (!card.number) return null;
+  const name = coreName(card.name);
+  for (const l of byNumber.get(normalizeNumber(card.number)) ?? []) {
+    if (!has(l.text, name)) continue;
+    if (!condition || l.condition === null || l.condition === condition)
+      return l;
+  }
+  return null;
+}
+
+export function indexUnlinked(
+  listings: { title: string; tags: string[] }[],
+): Map<string, UnlinkedListing[]> {
+  const byNumber = new Map<string, UnlinkedListing[]>();
+  for (const { title, tags } of listings) {
+    const p = parseListing(title, tags);
+    if (p.foreign) continue; // a Japanese/French card is a different product
+    for (const n of p.numbers) {
+      const list = byNumber.get(n) ?? [];
+      list.push({
+        title,
+        numbers: p.numbers,
+        condition: p.condition,
+        text: p.text,
+      });
+      byNumber.set(n, list);
+    }
+  }
+  return byNumber;
+}
