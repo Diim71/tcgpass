@@ -10,13 +10,20 @@ import { GAMES, LINE_KINDS } from "../lib/productLines";
 // Starting point based on how Les Cartes Fantastiques tags its catalog today.
 // Every rule can be edited afterwards.
 const SUGGESTED_LINES = [
-  { name: "Pokémon Singles", game: "POKEMON", kind: "SINGLES", productTypes: ["Pokémon Card"], priority: 10 },
+  {
+    name: "Pokémon Singles",
+    game: "POKEMON",
+    kind: "SINGLES",
+    titleContains: "Pokémon TCG",
+    includeTags: ["raw cards"],
+    priority: 10,
+  },
   {
     name: "One Piece Singles",
     game: "ONE_PIECE",
     kind: "SINGLES",
     titleContains: "One Piece Card Game",
-    excludeTags: ["sealed products"],
+    includeTags: ["raw cards"],
     priority: 20,
   },
   {
@@ -24,7 +31,7 @@ const SUGGESTED_LINES = [
     game: "POKEMON",
     kind: "SEALED",
     includeTags: ["sealed products"],
-    titleContains: "Pokémon",
+    titleContains: "Pokémon TCG",
     priority: 30,
   },
   {
@@ -105,9 +112,9 @@ export default function ProductLines() {
       {data.lines.length === 0 ? (
         <s-section heading="Get started">
           <s-paragraph>
-            Add the suggested lines to start quickly. They are based on your current catalog: Pokémon singles use the
-            product type “Pokémon Card”, One Piece singles have “One Piece Card Game” in the title, and sealed products
-            are tagged “sealed products”. You can edit every rule afterwards.
+            Add the suggested lines to start quickly. They are based on your current catalog: singles are tagged “raw
+            cards” and sealed products “sealed products”, and the game is in the title (“Pokémon TCG”, “One Piece Card
+            Game”). Matching ignores accents, so “Pokemon TCG” titles are included. You can edit every rule afterwards.
           </s-paragraph>
           <Form method="post">
             <input type="hidden" name="intent" value="create-suggested" />

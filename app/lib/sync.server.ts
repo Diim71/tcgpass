@@ -2,16 +2,26 @@
 // and product-line assignment.
 import { Prisma } from "@prisma/client";
 import prisma from "../db.server";
-import { assignProductLine, productMatchesLine, type LineRules } from "./productLines";
+import {
+  assignProductLine,
+  productMatchesLine,
+  type LineRules,
+} from "./productLines";
 import {
   BulkProductCollector,
+  PRODUCT_FIELDS,
+  productFromGraphql,
   productsBulkQuery,
+  VARIANT_FIELDS,
   type ProductRecord,
 } from "./shopifyMapping";
 
 /** Minimal shape of the Admin GraphQL client returned by the Shopify app package. */
 export interface AdminClient {
-  graphql: (query: string, options?: { variables?: Record<string, unknown> }) => Promise<Response>;
+  graphql: (
+    query: string,
+    options?: { variables?: Record<string, unknown> },
+  ) => Promise<Response>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,7 +33,9 @@ export async function gql<T = any>(
   const res = await admin.graphql(query, variables ? { variables } : undefined);
   const json = await res.json();
   if (json.errors?.length) {
-    throw new Error(`Shopify GraphQL error: ${JSON.stringify(json.errors).slice(0, 500)}`);
+    throw new Error(
+      `Shopify GraphQL error: ${JSON.stringify(json.errors).slice(0, 500)}`,
+    );
   }
   return json.data as T;
 }
@@ -93,7 +105,12 @@ export async function reassignAllProductLines(
     const updates = new Map<string | null, string[]>();
     for (const p of batch) {
       const lineId = assignProductLine(
-        { title: p.title, productType: p.productType, tags: p.tags, skus: p.variants.map((v) => v.sku) },
+        {
+          title: p.title,
+          productType: p.productType,
+          tags: p.tags,
+          skus: p.variants.map((v) => v.sku),
+        },
         lines,
       );
       if (lineId !== p.productLineId) {
@@ -104,7 +121,10 @@ export async function reassignAllProductLines(
       }
     }
     for (const [lineId, ids] of updates) {
-      await prisma.product.updateMany({ where: { id: { in: ids } }, data: { productLineId: lineId } });
+      await prisma.product.updateMany({
+        where: { id: { in: ids } },
+        data: { productLineId: lineId },
+      });
     }
     done += batch.length;
     cursor = batch[batch.length - 1].id;
@@ -118,7 +138,11 @@ export async function reassignAllProductLines(
 // ---------------------------------------------------------------------------
 
 /** Upserts products and replaces their variants. */
-export async function upsertProducts(shop: string, products: ProductRecord[], lines?: LineRules[]) {
+export async function upsertProducts(
+  shop: string,
+  products: ProductRecord[],
+  lines?: LineRules[],
+) {
   const rules = lines ?? (await loadLineRules(shop));
   const now = new Date();
   for (let i = 0; i < products.length; i += 100) {
@@ -138,9 +162,15 @@ export async function upsertProducts(shop: string, products: ProductRecord[], li
           syncedAt: now,
           productLineId: lineFor(p, rules),
         };
-        return prisma.product.upsert({ where: { id: p.id }, create: { id: p.id, ...data }, update: data });
+        return prisma.product.upsert({
+          where: { id: p.id },
+          create: { id: p.id, ...data },
+          update: data,
+        });
       }),
-      prisma.variant.deleteMany({ where: { productId: { in: chunk.map((p) => p.id) } } }),
+      prisma.variant.deleteMany({
+        where: { productId: { in: chunk.map((p) => p.id) } },
+      }),
       prisma.variant.createMany({
         data: chunk.flatMap((p) =>
           p.variants.map((v) => ({
@@ -150,7 +180,9 @@ export async function upsertProducts(shop: string, products: ProductRecord[], li
             title: v.title,
             sku: v.sku,
             price: new Prisma.Decimal(v.price || "0"),
-            compareAtPrice: v.compareAtPrice ? new Prisma.Decimal(v.compareAtPrice) : null,
+            compareAtPrice: v.compareAtPrice
+              ? new Prisma.Decimal(v.compareAtPrice)
+              : null,
             inventoryQuantity: v.inventoryQuantity,
             inventoryItemId: v.inventoryItemId,
             options: v.options,
@@ -218,7 +250,9 @@ async function runBulkQuery(
   );
   const payload = started.bulkOperationRunQuery;
   if (payload.userErrors?.length) {
-    throw new Error(`Bulk export refused: ${payload.userErrors.map((e: { message: string }) => e.message).join("; ")}`);
+    throw new Error(
+      `Bulk export refused: ${payload.userErrors.map((e: { message: string }) => e.message).join("; ")}`,
+    );
   }
   const id: string = payload.bulkOperation.id;
   await resume?.onStarted?.(id);
@@ -240,7 +274,9 @@ async function pollBulk(
     await onPoll?.(Number(op.objectCount ?? 0));
     if (op.status === "COMPLETED") return op;
     if (["FAILED", "CANCELED", "EXPIRED"].includes(op.status)) {
-      throw new Error(`Bulk export ${op.status.toLowerCase()} (${op.errorCode ?? "no error code"})`);
+      throw new Error(
+        `Bulk export ${op.status.toLowerCase()} (${op.errorCode ?? "no error code"})`,
+      );
     }
   }
   throw new Error("Bulk export did not finish within 60 minutes");
@@ -276,30 +312,21 @@ export async function syncProducts(
     if (since) search = `updated_at:>'${since.toISOString()}'`;
   }
 
-  const op = await runBulkQuery(admin, productsBulkQuery(search), (count) =>
-    onProgress?.(0, 0, `Shopify is exporting products (${count} rows so far)…`) ?? Promise.resolve(),
-    resume,
-  );
-
-  const collector = new BulkProductCollector();
-  if (op.url) {
-    const res = await fetch(op.url);
-    if (!res.ok || !res.body) throw new Error(`Could not download bulk export (HTTP ${res.status})`);
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      let nl: number;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        collector.push(buffer.slice(0, nl));
-        buffer = buffer.slice(nl + 1);
-      }
-    }
-    collector.push(buffer);
+  let products: ProductRecord[];
+  let orphanVariants = 0;
+  try {
+    ({ products, orphanVariants } = await exportProductsInBulk(
+      admin,
+      search,
+      onProgress,
+      resume,
+    ));
+  } catch (err) {
+    if (!isBulkAccessDenied(err)) throw err;
+    // Bulk queries must be enabled per app in the Dev Dashboard, and Shopify
+    // turns them off again after 31 days without use. Fall back to paging.
+    products = await fetchProductsPaged(admin, search, onProgress);
   }
-  const { products, orphanVariants } = collector.finish();
 
   const lines = await loadLineRules(shop);
   const total = products.length;
@@ -310,7 +337,9 @@ export async function syncProducts(
 
   let removed = 0;
   if (mode === "full") {
-    const res = await prisma.product.deleteMany({ where: { shop, syncedAt: { lt: runStart } } });
+    const res = await prisma.product.deleteMany({
+      where: { shop, syncedAt: { lt: runStart } },
+    });
     removed = res.count;
   }
 
@@ -329,18 +358,151 @@ export async function syncProducts(
   };
 }
 
+export function isBulkAccessDenied(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /access denied for bulkOperationRunQuery/i.test(msg);
+}
+
+async function exportProductsInBulk(
+  admin: AdminClient,
+  search: string | undefined,
+  onProgress:
+    | ((done: number, total: number, message: string) => Promise<void>)
+    | undefined,
+  resume: BulkResume | undefined,
+): Promise<{ products: ProductRecord[]; orphanVariants: number }> {
+  const op = await runBulkQuery(
+    admin,
+    productsBulkQuery(search),
+    (count) =>
+      onProgress?.(
+        0,
+        0,
+        `Shopify is exporting products (${count} rows so far)…`,
+      ) ?? Promise.resolve(),
+    resume,
+  );
+
+  const collector = new BulkProductCollector();
+  if (op.url) {
+    const res = await fetch(op.url);
+    if (!res.ok || !res.body)
+      throw new Error(`Could not download bulk export (HTTP ${res.status})`);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        collector.push(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+      }
+    }
+    collector.push(buffer);
+  }
+  return collector.finish();
+}
+
+const PRODUCTS_PAGE_QUERY = `#graphql
+  query ProductsPage($after: String, $query: String) {
+    products(first: 50, after: $after, query: $query) {
+      nodes {
+        ${PRODUCT_FIELDS}
+        variants(first: 10) {
+          nodes { ${VARIANT_FIELDS} }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`;
+
+const MORE_VARIANTS_QUERY = `#graphql
+  query MoreVariants($id: ID!, $after: String) {
+    product(id: $id) {
+      variants(first: 100, after: $after) {
+        nodes { ${VARIANT_FIELDS} }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`;
+
+/** Slower export that pages through products 50 at a time (no bulk access needed). */
+export async function fetchProductsPaged(
+  admin: AdminClient,
+  search: string | undefined,
+  onProgress?: (done: number, total: number, message: string) => Promise<void>,
+): Promise<ProductRecord[]> {
+  const products: ProductRecord[] = [];
+  let after: string | null = null;
+  do {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await gql(admin, PRODUCTS_PAGE_QUERY, {
+      after,
+      query: search ?? null,
+    });
+    for (const node of data.products.nodes) {
+      const record = productFromGraphql({
+        ...node,
+        variants: {
+          edges: node.variants.nodes.map((n: unknown) => ({ node: n })),
+        },
+      });
+      // Rare: products with more than 10 variants need extra pages.
+      let vPage = node.variants.pageInfo;
+      while (vPage.hasNextPage) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const more: any = await gql(admin, MORE_VARIANTS_QUERY, {
+          id: node.id,
+          after: vPage.endCursor,
+        });
+        const extra = productFromGraphql({
+          id: node.id,
+          variants: {
+            edges: more.product.variants.nodes.map((n: unknown) => ({
+              node: n,
+            })),
+          },
+        });
+        record.variants.push(...extra.variants);
+        vPage = more.product.variants.pageInfo;
+      }
+      products.push(record);
+    }
+    await onProgress?.(
+      0,
+      0,
+      `Reading products from Shopify (${products.length} so far)…`,
+    );
+    after = data.products.pageInfo.hasNextPage
+      ? data.products.pageInfo.endCursor
+      : null;
+  } while (after);
+  return products;
+}
+
 // ---------------------------------------------------------------------------
 // Collections and locations (small, paginated)
 // ---------------------------------------------------------------------------
 
-export async function syncCollections(admin: AdminClient, shop: string): Promise<number> {
+export async function syncCollections(
+  admin: AdminClient,
+  shop: string,
+): Promise<number> {
   const runStart = new Date();
   let after: string | null = null;
   let count = 0;
   do {
     const data: {
       collections: {
-        nodes: { id: string; title: string; handle: string; productsCount: { count: number } | null }[];
+        nodes: {
+          id: string;
+          title: string;
+          handle: string;
+          productsCount: { count: number } | null;
+        }[];
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
       };
     } = await gql(
@@ -355,14 +517,28 @@ export async function syncCollections(admin: AdminClient, shop: string): Promise
       { after },
     );
     for (const c of data.collections.nodes) {
-      const row = { shop, title: c.title, handle: c.handle, productsCount: c.productsCount?.count ?? 0, syncedAt: runStart };
-      await prisma.collection.upsert({ where: { id: c.id }, create: { id: c.id, ...row }, update: row });
+      const row = {
+        shop,
+        title: c.title,
+        handle: c.handle,
+        productsCount: c.productsCount?.count ?? 0,
+        syncedAt: runStart,
+      };
+      await prisma.collection.upsert({
+        where: { id: c.id },
+        create: { id: c.id, ...row },
+        update: row,
+      });
       count++;
     }
-    after = data.collections.pageInfo.hasNextPage ? data.collections.pageInfo.endCursor : null;
+    after = data.collections.pageInfo.hasNextPage
+      ? data.collections.pageInfo.endCursor
+      : null;
   } while (after);
 
-  await prisma.collection.deleteMany({ where: { shop, syncedAt: { lt: runStart } } });
+  await prisma.collection.deleteMany({
+    where: { shop, syncedAt: { lt: runStart } },
+  });
   await prisma.shopState.upsert({
     where: { shop },
     create: { shop, collectionsSyncedAt: runStart },
@@ -371,7 +547,10 @@ export async function syncCollections(admin: AdminClient, shop: string): Promise
   return count;
 }
 
-export async function syncLocations(admin: AdminClient, shop: string): Promise<number> {
+export async function syncLocations(
+  admin: AdminClient,
+  shop: string,
+): Promise<number> {
   const runStart = new Date();
   let after: string | null = null;
   let count = 0;
@@ -393,14 +572,27 @@ export async function syncLocations(admin: AdminClient, shop: string): Promise<n
       { after },
     );
     for (const l of data.locations.nodes) {
-      const row = { shop, name: l.name, isActive: l.isActive, syncedAt: runStart };
-      await prisma.location.upsert({ where: { id: l.id }, create: { id: l.id, ...row }, update: row });
+      const row = {
+        shop,
+        name: l.name,
+        isActive: l.isActive,
+        syncedAt: runStart,
+      };
+      await prisma.location.upsert({
+        where: { id: l.id },
+        create: { id: l.id, ...row },
+        update: row,
+      });
       count++;
     }
-    after = data.locations.pageInfo.hasNextPage ? data.locations.pageInfo.endCursor : null;
+    after = data.locations.pageInfo.hasNextPage
+      ? data.locations.pageInfo.endCursor
+      : null;
   } while (after);
 
-  await prisma.location.deleteMany({ where: { shop, syncedAt: { lt: runStart } } });
+  await prisma.location.deleteMany({
+    where: { shop, syncedAt: { lt: runStart } },
+  });
   await prisma.shopState.upsert({
     where: { shop },
     create: { shop, locationsSyncedAt: runStart },
@@ -425,8 +617,14 @@ export async function previewLine(
   draft: Omit<LineRules, "id">,
   editingLineId: string | null,
 ): Promise<LinePreview> {
-  const others = (await loadLineRules(shop)).filter((l) => l.id !== editingLineId);
-  const candidate: LineRules = { ...draft, id: editingLineId ?? "__draft__", isActive: true };
+  const others = (await loadLineRules(shop)).filter(
+    (l) => l.id !== editingLineId,
+  );
+  const candidate: LineRules = {
+    ...draft,
+    id: editingLineId ?? "__draft__",
+    isActive: true,
+  };
   const all = [...others, candidate];
 
   let matches = 0;
@@ -436,18 +634,30 @@ export async function previewLine(
   for (;;) {
     const batch = await prisma.product.findMany({
       where: { shop },
-      select: { id: true, title: true, productType: true, tags: true, variants: { select: { sku: true } } },
+      select: {
+        id: true,
+        title: true,
+        productType: true,
+        tags: true,
+        variants: { select: { sku: true } },
+      },
       orderBy: { id: "asc" },
       take: 1000,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
     });
     if (batch.length === 0) break;
     for (const p of batch) {
-      const m = { title: p.title, productType: p.productType, tags: p.tags, skus: p.variants.map((v) => v.sku) };
+      const m = {
+        title: p.title,
+        productType: p.productType,
+        tags: p.tags,
+        skus: p.variants.map((v) => v.sku),
+      };
       if (!productMatchesLine(m, candidate)) continue;
       matches++;
       if (assignProductLine(m, all) !== candidate.id) claimed++;
-      else if (samples.length < 10) samples.push({ id: p.id, title: p.title, productType: p.productType });
+      else if (samples.length < 10)
+        samples.push({ id: p.id, title: p.title, productType: p.productType });
     }
     cursor = batch[batch.length - 1].id;
   }

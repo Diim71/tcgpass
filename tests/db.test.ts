@@ -147,6 +147,44 @@ describe("products and product lines", () => {
   }, 20_000);
 });
 
+describe("paged sync fallback", () => {
+  it("pages through products when bulk queries are not enabled for the app", async () => {
+    const v = (id: number) => ({ id: `gid://shopify/ProductVariant/${id}`, title: `V${id}`, sku: `S${id}`, price: "2.00", compareAtPrice: null, inventoryQuantity: 1, position: id, inventoryItem: { id: `gid://shopify/InventoryItem/${id}` }, selectedOptions: [] });
+    const p = (id: number, variants: unknown[], hasNextPage = false) => ({
+      id: `gid://shopify/Product/${id}`, title: `Pokémon TCG - Paged ${id}`, handle: `p${id}`, productType: "", vendor: "", tags: [], status: "ACTIVE", updatedAt: null, featuredMedia: null,
+      variants: { nodes: variants, pageInfo: { hasNextPage, endCursor: hasNextPage ? "vc1" : null } },
+    });
+    const calls: string[] = [];
+    const admin: AdminClient = {
+      graphql: async (query: string, opts?: { variables?: Record<string, unknown> }) => {
+        let body: unknown;
+        if (query.includes("bulkOperationRunQuery")) {
+          calls.push("bulk");
+          body = { errors: [{ message: "Access denied for bulkOperationRunQuery field. Required access: see docs" }] };
+        } else if (query.includes("MoreVariants")) {
+          calls.push("variants");
+          body = { data: { product: { variants: { nodes: [v(12)], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+        } else if (query.includes("bulkOperation")) {
+          calls.push("status");
+          body = { data: { currentBulkOperation: null, node: null } };
+        } else {
+          const after = opts?.variables?.after;
+          calls.push(`page:${after ?? "start"}`);
+          body = after
+            ? { data: { products: { nodes: [p(202, [v(21)])], pageInfo: { hasNextPage: false, endCursor: null } } } }
+            : { data: { products: { nodes: [p(201, [v(11)], true)], pageInfo: { hasNextPage: true, endCursor: "c1" } } } };
+        }
+        return new Response(JSON.stringify(body));
+      },
+    };
+    const result = await syncProducts(admin, SHOP, "full");
+    expect(result).toMatchObject({ mode: "full", products: 2, variants: 3 });
+    expect(calls.filter((c) => c !== "status")).toEqual(["bulk", "page:start", "variants", "page:c1"]);
+    const saved = await prisma.product.findUniqueOrThrow({ where: { id: "gid://shopify/Product/201" }, include: { variants: true } });
+    expect(saved.variants.map((x) => x.sku).sort()).toEqual(["S11", "S12"]);
+  }, 20_000);
+});
+
 describe("resumable bulk sync", () => {
   it("re-uses a finished export from an interrupted attempt instead of starting a new one", async () => {
     const calls: string[] = [];
