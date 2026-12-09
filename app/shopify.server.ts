@@ -2,6 +2,7 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import {
   ApiVersion,
   AppDistribution,
+  DeliveryMethod,
   shopifyApp,
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
@@ -16,6 +17,24 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
+  // Webhooks are also declared in shopify.app.toml. Registering them here too
+  // means the app works even when its config was set up in the Dev Dashboard
+  // instead of with `shopify app deploy`.
+  webhooks: {
+    PRODUCTS_CREATE: { deliveryMethod: DeliveryMethod.Http, callbackUrl: "/webhooks/products" },
+    PRODUCTS_UPDATE: { deliveryMethod: DeliveryMethod.Http, callbackUrl: "/webhooks/products" },
+    PRODUCTS_DELETE: { deliveryMethod: DeliveryMethod.Http, callbackUrl: "/webhooks/products" },
+    INVENTORY_LEVELS_UPDATE: { deliveryMethod: DeliveryMethod.Http, callbackUrl: "/webhooks/inventory" },
+    APP_UNINSTALLED: { deliveryMethod: DeliveryMethod.Http, callbackUrl: "/webhooks/app/uninstalled" },
+  },
+  hooks: {
+    afterAuth: async ({ session }) => {
+      await shopify.registerWebhooks({ session });
+      // First install: import the catalog right away.
+      const { onFirstInstall } = await import("./lib/install.server");
+      await onFirstInstall(session.shop);
+    },
+  },
   future: {
     expiringOfflineAccessTokens: true,
   },
