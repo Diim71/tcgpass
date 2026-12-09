@@ -15,7 +15,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: SCOPES
-        value: read_products,write_products,read_inventory,write_inventory,read_locations
+        value: read_products,write_products,read_inventory,write_inventory,read_locations,read_customers,write_customers,read_store_credit_accounts,write_store_credit_account_transactions,read_publications,write_publications
       # Neon "tcgpass" project, branch production (Neon dashboard > Connect).
       # Pooled string (host contains "-pooler") for the app's queries:
       - key: DATABASE_URL
@@ -32,5 +32,11 @@ services:
       - key: SHOPIFY_APP_URL
         sync: false
       # Shared with the GitHub "Nightly sync" workflow (repository secret CRON_SECRET).
+      # Optional: buylist emails through Resend (free tier). Without them the
+      # emails are listed as "not sent" on each trade-in.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: BUYLIST_FROM_EMAIL
+        sync: false
       - key: CRON_SECRET
         generateValue: true

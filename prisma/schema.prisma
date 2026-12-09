@@ -348,3 +348,124 @@ model PriceChange {
   @@index([runId])
   @@index([variantId])
 }
+
+// ---------------------------------------------------------------------------
+// Buylist / trade-ins (Phase 3)
+// ---------------------------------------------------------------------------
+
+// Shop-wide buylist settings: general, payment types, drop-off options, emails.
+model BuylistSettings {
+  shop      String   @id
+  settings  Json // see app/lib/buylist/settings.ts
+  updatedAt DateTime @updatedAt
+}
+
+// Buylist settings for one product line, including its offer rules.
+model BuylistLineConfig {
+  productLineId String   @id
+  shop          String
+  enabled       Boolean  @default(false)
+  settings      Json // see app/lib/buylist/offers.ts (BuylistLineSettings)
+  updatedAt     DateTime @updatedAt
+
+  @@index([shop])
+}
+
+// Cards the store especially wants, with a bonus or a fixed offer.
+model BuylistHotlistItem {
+  id        String   @id @default(cuid())
+  shop      String
+  cardId    Int
+  finish    String   @default("") // "" = any finish
+  bonusPct  Decimal? @db.Decimal(8, 2)
+  fixedCash Decimal? @db.Decimal(12, 2)
+  maxQty    Int?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@unique([shop, cardId, finish])
+}
+
+// A customer's trade-in cart before submitting (no cookies through the app proxy).
+model BuylistCart {
+  token     String   @id
+  shop      String
+  items     Json     @default("[]") // [{ cardId, finish, condition, quantity }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shop])
+}
+
+model BuylistSubmission {
+  id             String         @id @default(cuid())
+  shop           String
+  number         Int
+  token          String         @unique // public tracking link
+  // SUBMITTED | APPROVED | REJECTED | RECEIVED | COMPLETED | CANCELLED
+  status         String         @default("SUBMITTED")
+  customerId     String? // Shopify customer GID
+  customerName   String
+  customerEmail  String
+  customerPhone  String?
+  paymentTypeId  String
+  paymentLabel   String
+  paymentKind    String // CREDIT | CASH | OTHER
+  paymentDetail  String? // e.g. the e-Transfer email
+  dropOffLabel   String?
+  agreementName  String?
+  agreedAt       DateTime?
+  customerNotes  String?
+  staffNotes     String?
+  cashTotal      Decimal        @default(0) @db.Decimal(12, 2)
+  creditTotal    Decimal        @default(0) @db.Decimal(12, 2)
+  paidAmount     Decimal?       @db.Decimal(12, 2)
+  payout         Json? // what was paid, how, by whom, Shopify transaction id
+  inventoryAdded Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  approvedAt     DateTime?
+  receivedAt     DateTime?
+  paidAt         DateTime?
+  items          BuylistItem[]
+  events         BuylistEvent[]
+
+  @@unique([shop, number])
+  @@index([shop, status])
+  @@index([shop, customerId])
+  @@index([shop, customerEmail])
+}
+
+model BuylistItem {
+  id            String            @id @default(cuid())
+  submissionId  String
+  submission    BuylistSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  cardId        Int
+  finish        String
+  condition     String
+  name          String
+  setName       String
+  number        String?
+  imageUrl      String?
+  quantity      Int // what the customer sent
+  acceptedQty   Int? // what staff accepted (null = all)
+  cashOffer     Decimal           @db.Decimal(12, 2) // per card
+  creditOffer   Decimal           @db.Decimal(12, 2) // per card
+  retailPrice   Decimal?          @db.Decimal(12, 2)
+  productLineId String?
+  position      Int               @default(0)
+}
+
+// History of a submission: status changes, edits, emails, payouts.
+model BuylistEvent {
+  id           String            @id @default(cuid())
+  submissionId String
+  submission   BuylistSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  actor        String // customer | staff:<id> | system
+  type         String
+  message      String
+  data         Json?
+  createdAt    DateTime          @default(now())
+
+  @@index([submissionId])
+}
