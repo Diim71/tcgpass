@@ -1,0 +1,178 @@
+// Database schema for the TCG store app.
+// Postgres in every environment (local dev uses a local Postgres; production uses Render Postgres).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Shopify auth sessions (managed by @shopify/shopify-app-session-storage-prisma)
+// ---------------------------------------------------------------------------
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Per-shop state
+// ---------------------------------------------------------------------------
+model ShopState {
+  shop                 String    @id
+  productsSyncedAt     DateTime?
+  collectionsSyncedAt  DateTime?
+  locationsSyncedAt    DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+}
+
+// A product line groups Shopify products that share pricing / buylist rules,
+// e.g. "Pokémon Singles" or "One Piece Sealed". Every other module (pricing,
+// buylist, catalog) is configured per product line.
+model ProductLine {
+  id           String    @id @default(cuid())
+  shop         String
+  name         String
+  game         String    @default("OTHER") // POKEMON | ONE_PIECE | OTHER
+  kind         String    @default("SINGLES") // SINGLES | SEALED | ACCESSORIES | OTHER
+  // Matching rules. A product belongs to the first active line (lowest priority
+  // number) whose rules all pass. Empty lists mean "don't filter on this".
+  productTypes String[]  @default([])
+  includeTags  String[]  @default([])
+  excludeTags  String[]  @default([])
+  skuPrefix    String?
+  titleContains String?
+  priority     Int       @default(100)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  products     Product[]
+
+  @@index([shop])
+}
+
+// ---------------------------------------------------------------------------
+// Mirror of the shop's Shopify catalog (kept current by bulk sync + webhooks)
+// ---------------------------------------------------------------------------
+model Product {
+  id              String       @id // Shopify GID, e.g. gid://shopify/Product/123
+  shop            String
+  title           String
+  handle          String
+  productType     String       @default("")
+  vendor          String       @default("")
+  tags            String[]     @default([])
+  status          String       @default("ACTIVE")
+  imageUrl        String?
+  shopifyUpdatedAt DateTime?
+  syncedAt        DateTime     @default(now())
+  productLineId   String?
+  productLine     ProductLine? @relation(fields: [productLineId], references: [id], onDelete: SetNull)
+  variants        Variant[]
+
+  @@index([shop])
+  @@index([shop, productLineId])
+  @@index([shop, title])
+}
+
+model Variant {
+  id                String   @id // Shopify GID
+  shop              String
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  title             String   @default("")
+  sku               String?
+  barcode           String?
+  price             Decimal  @default(0) @db.Decimal(12, 2)
+  compareAtPrice    Decimal? @db.Decimal(12, 2)
+  inventoryQuantity Int      @default(0)
+  inventoryItemId   String?
+  options           Json     @default("[]") // [{ name, value }]
+  position          Int      @default(0)
+
+  @@index([shop])
+  @@index([productId])
+  @@index([shop, sku])
+}
+
+model Collection {
+  id            String   @id // Shopify GID
+  shop          String
+  title         String
+  handle        String
+  productsCount Int      @default(0)
+  syncedAt      DateTime @default(now())
+
+  @@index([shop])
+}
+
+model Location {
+  id       String   @id // Shopify GID
+  shop     String
+  name     String
+  isActive Boolean  @default(true)
+  syncedAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+// ---------------------------------------------------------------------------
+// Background jobs ("Tasks" in the admin). Processed by the worker using
+// SELECT ... FOR UPDATE SKIP LOCKED, so no Redis is needed.
+// ---------------------------------------------------------------------------
+model Job {
+  id          String    @id @default(cuid())
+  shop        String
+  type        String // e.g. SYNC_PRODUCTS
+  label       String    @default("")
+  // QUEUED | PROCESSING | SUCCEEDED | SKIPPED | FAILED | COMPLETED_WITH_ERRORS
+  status      String    @default("QUEUED")
+  payload     Json      @default("{}")
+  progress    Int       @default(0)
+  total       Int       @default(0)
+  message     String?
+  result      Json?
+  error       String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  runAt       DateTime  @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, runAt])
+  @@index([shop, createdAt])
+}
+
+// Audit trail of staff and system actions ("User Logs").
+model ActivityLog {
+  id        String   @id @default(cuid())
+  shop      String
+  actor     String // Shopify staff user id, or "system"
+  action    String // e.g. product_line.created
+  summary   String
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
