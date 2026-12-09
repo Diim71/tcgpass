@@ -176,11 +176,35 @@ interface BulkOperationState {
   partialDataUrl: string | null;
 }
 
+const BULK_STATUS_QUERY = `#graphql
+  query BulkStatus($id: ID!) {
+    node(id: $id) {
+      ... on BulkOperation { id status errorCode objectCount url partialDataUrl }
+    }
+  }`;
+
+export interface BulkResume {
+  /** A bulk operation started by an earlier, interrupted attempt. */
+  resumeId?: string | null;
+  /** Called with the new operation id so the caller can save it. */
+  onStarted?: (id: string) => Promise<void>;
+}
+
 async function runBulkQuery(
   admin: AdminClient,
   query: string,
   onPoll?: (objectCount: number) => Promise<void>,
+  resume?: BulkResume,
 ): Promise<BulkOperationState> {
+  if (resume?.resumeId) {
+    // Results stay available for 7 days, so an interrupted sync can pick up
+    // the export it already started instead of starting a new one.
+    const data = await gql(admin, BULK_STATUS_QUERY, { id: resume.resumeId });
+    const op = data.node as BulkOperationState | null;
+    if (op && ["CREATED", "RUNNING", "COMPLETED"].includes(op.status)) {
+      return op.status === "COMPLETED" ? op : pollBulk(admin, op.id, onPoll);
+    }
+  }
   const started = await gql(
     admin,
     `#graphql
@@ -197,22 +221,21 @@ async function runBulkQuery(
     throw new Error(`Bulk export refused: ${payload.userErrors.map((e: { message: string }) => e.message).join("; ")}`);
   }
   const id: string = payload.bulkOperation.id;
+  await resume?.onStarted?.(id);
+  return pollBulk(admin, id, onPoll);
+}
 
+async function pollBulk(
+  admin: AdminClient,
+  id: string,
+  onPoll?: (objectCount: number) => Promise<void>,
+): Promise<BulkOperationState> {
   const deadline = Date.now() + 60 * 60_000;
   let delay = 2000;
   while (Date.now() < deadline) {
     await sleep(delay);
     delay = Math.min(delay * 1.5, 15_000);
-    const data = await gql(
-      admin,
-      `#graphql
-      query BulkStatus($id: ID!) {
-        node(id: $id) {
-          ... on BulkOperation { id status errorCode objectCount url partialDataUrl }
-        }
-      }`,
-      { id },
-    );
+    const data = await gql(admin, BULK_STATUS_QUERY, { id });
     const op = data.node as BulkOperationState;
     await onPoll?.(Number(op.objectCount ?? 0));
     if (op.status === "COMPLETED") return op;
@@ -240,6 +263,7 @@ export async function syncProducts(
   shop: string,
   mode: "full" | "recent",
   onProgress?: (done: number, total: number, message: string) => Promise<void>,
+  resume?: BulkResume,
 ): Promise<ProductSyncResult> {
   const runStart = new Date();
   let search: string | undefined;
@@ -254,6 +278,7 @@ export async function syncProducts(
 
   const op = await runBulkQuery(admin, productsBulkQuery(search), (count) =>
     onProgress?.(0, 0, `Shopify is exporting products (${count} rows so far)…`) ?? Promise.resolve(),
+    resume,
   );
 
   const collector = new BulkProductCollector();

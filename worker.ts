@@ -1,34 +1,12 @@
-// Background worker: claims queued jobs from Postgres and runs them.
-// Run with `npm run worker`. In production it runs alongside the web server
-// (see the Dockerfile); it can also be split into its own service.
-import { claimNextJob, failJob, finishJob, JobContext, requeueStaleJobs } from "./app/lib/jobs.server";
-import { jobHandlers } from "./app/lib/jobHandlers.server";
+// Optional standalone worker. By default jobs run inside the web server
+// (app/lib/runner.server.ts). Use this when the app moves to paid hosting with
+// a separate worker service: set DISABLE_IN_PROCESS_RUNNER=true on the web
+// service and run `npm run worker` here.
+import { requeueStaleJobs } from "./app/lib/jobs.server";
+import { runNextJob } from "./app/lib/runner.server";
 
-const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 2000);
+const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 5000);
 let stopping = false;
-
-async function runOnce(): Promise<boolean> {
-  const job = await claimNextJob();
-  if (!job) return false;
-
-  const handler = jobHandlers[job.type];
-  if (!handler) {
-    await failJob({ ...job, attempts: job.maxAttempts }, new Error(`No handler for job type ${job.type}`));
-    return true;
-  }
-
-  const started = Date.now();
-  console.log(`[worker] ${job.type} ${job.id} for ${job.shop} (attempt ${job.attempts})`);
-  try {
-    const outcome = await handler(new JobContext(job));
-    await finishJob(job, outcome);
-    console.log(`[worker] done ${job.id} in ${Date.now() - started}ms`);
-  } catch (err) {
-    console.error(`[worker] failed ${job.id}`, err);
-    await failJob(job, err);
-  }
-  return true;
-}
 
 async function main() {
   console.log("[worker] started");
@@ -38,7 +16,7 @@ async function main() {
   let lastStaleCheck = Date.now();
   while (!stopping) {
     try {
-      const didWork = await runOnce();
+      const didWork = await runNextJob();
       if (Date.now() - lastStaleCheck > 5 * 60_000) {
         await requeueStaleJobs();
         lastStaleCheck = Date.now();

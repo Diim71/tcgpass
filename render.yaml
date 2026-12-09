@@ -1,21 +1,25 @@
-# Render Blueprint: one web service (web server + background worker in the same
-# container) and a Postgres database. Region: Ohio (closest to Québec).
+# Render Blueprint – free setup: one free web service. The database is a free
+# Neon Postgres project (neon.com), connected through DATABASE_URL.
+# Background jobs run inside the web service (app/lib/runner.server.ts).
+#
+# To move to paid hosting later: change plan to starter (no more sleeping), and
+# optionally add a Render Postgres database and a worker service.
 services:
   - type: web
     name: tcgpass
     runtime: docker
-    plan: starter
+    plan: free
     region: ohio
-    healthCheckPath: /
+    healthCheckPath: /healthz
     envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: tcgpass-db
-          property: connectionString
       - key: NODE_ENV
         value: production
       - key: SCOPES
         value: read_products,write_products,read_inventory,write_inventory,read_locations
+      # Neon connection string (Neon dashboard > Connect), e.g.
+      # postgresql://USER:PASSWORD@HOST.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
       # From the Shopify Dev Dashboard (app > Settings > Credentials).
       - key: SHOPIFY_API_KEY
         sync: false
@@ -24,9 +28,6 @@ services:
       # The public URL of this service, e.g. https://tcgpass.onrender.com
       - key: SHOPIFY_APP_URL
         sync: false
-
-databases:
-  - name: tcgpass-db
-    plan: basic-256mb
-    region: ohio
-    postgresMajorVersion: "16"
+      # Shared with the GitHub "Nightly sync" workflow (repository secret CRON_SECRET).
+      - key: CRON_SECRET
+        generateValue: true

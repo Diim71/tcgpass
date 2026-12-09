@@ -1,0 +1,25 @@
+# Wakes the app every night and queues a catch-up sync of anything that changed
+# in Shopify (for example product updates that arrived while the free Render
+# instance was asleep). Needs two repository secrets: APP_URL and CRON_SECRET.
+name: Nightly sync
+on:
+  schedule:
+    - cron: "17 8 * * *" # 03:17 in Montréal (EST)
+  workflow_dispatch: {}
+
+jobs:
+  wake-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the app's cron endpoint
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "APP_URL and CRON_SECRET repository secrets are not set yet; skipping."
+            exit 0
+          fi
+          # The free instance can take up to a minute to wake up.
+          curl --fail --silent --show-error --max-time 120 --retry 3 --retry-delay 20 \
+            -X POST -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron"

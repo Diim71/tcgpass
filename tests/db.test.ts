@@ -146,3 +146,43 @@ describe("products and product lines", () => {
     expect(state.productsSyncedAt).not.toBeNull();
   }, 20_000);
 });
+
+describe("resumable bulk sync", () => {
+  it("re-uses a finished export from an interrupted attempt instead of starting a new one", async () => {
+    const calls: string[] = [];
+    const admin: AdminClient = {
+      graphql: async (query: string) => {
+        calls.push(query.includes("bulkOperationRunQuery") ? "run" : "poll");
+        const body = { data: { node: { id: "gid://shopify/BulkOperation/9", status: "COMPLETED", errorCode: null, objectCount: "0", url: null, partialDataUrl: null } } };
+        return new Response(JSON.stringify(body));
+      },
+    };
+    const result = await syncProducts(admin, SHOP, "recent", undefined, { resumeId: "gid://shopify/BulkOperation/9" });
+    expect(calls).toEqual(["poll"]);
+    expect(result.products).toBe(0);
+  });
+
+  it("starts a new export when the saved one expired, and reports its id", async () => {
+    const calls: string[] = [];
+    const started: string[] = [];
+    const admin: AdminClient = {
+      graphql: async (query: string, opts?: { variables?: Record<string, unknown> }) => {
+        if (query.includes("bulkOperationRunQuery")) {
+          calls.push("run");
+          return new Response(JSON.stringify({ data: { bulkOperationRunQuery: { bulkOperation: { id: "gid://shopify/BulkOperation/10", status: "CREATED" }, userErrors: [] } } }));
+        }
+        calls.push(`poll:${opts?.variables?.id}`);
+        const expired = opts?.variables?.id === "gid://shopify/BulkOperation/9";
+        return new Response(JSON.stringify({ data: { node: { id: opts?.variables?.id, status: expired ? "EXPIRED" : "COMPLETED", errorCode: null, objectCount: "0", url: null, partialDataUrl: null } } }));
+      },
+    };
+    await syncProducts(admin, SHOP, "recent", undefined, {
+      resumeId: "gid://shopify/BulkOperation/9",
+      onStarted: async (id) => {
+        started.push(id);
+      },
+    });
+    expect(calls).toEqual(["poll:gid://shopify/BulkOperation/9", "run", "poll:gid://shopify/BulkOperation/10"]);
+    expect(started).toEqual(["gid://shopify/BulkOperation/10"]);
+  }, 20_000);
+});

@@ -34,7 +34,7 @@ export async function enqueueJob(
     });
     if (existing) return existing;
   }
-  return prisma.job.create({
+  const job = await prisma.job.create({
     data: {
       shop,
       type,
@@ -45,6 +45,11 @@ export async function enqueueJob(
       maxAttempts: opts.maxAttempts ?? 3,
     },
   });
+  // Start it right away when running inside the web server. Imported lazily to
+  // avoid a circular import (the runner imports this module).
+  const { kickRunner } = await import("./runner.server");
+  kickRunner();
+  return job;
 }
 
 /** Atomically claims the next due job, or returns null. */
@@ -67,7 +72,7 @@ export async function claimNextJob(): Promise<Job | null> {
 export async function requeueStaleJobs(olderThanMinutes = 30): Promise<number> {
   const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
   const res = await prisma.job.updateMany({
-    where: { status: "PROCESSING", startedAt: { lt: cutoff } },
+    where: { status: "PROCESSING", OR: [{ startedAt: { lt: cutoff } }, { startedAt: null }] },
     data: { status: "QUEUED", message: "Re-queued after the worker stopped unexpectedly" },
   });
   return res.count;
@@ -76,10 +81,22 @@ export async function requeueStaleJobs(olderThanMinutes = 30): Promise<number> {
 /** Context passed to job handlers for progress reporting. */
 export class JobContext {
   private lastWrite = 0;
-  constructor(public readonly job: Job) {}
+  constructor(public job: Job) {}
 
   get shop() {
     return this.job.shop;
+  }
+
+  /** Data saved with the job so an interrupted job can resume (merged into payload). */
+  get checkpoint(): Record<string, unknown> {
+    const p = this.job.payload as Record<string, unknown> | null;
+    return (p?.checkpoint as Record<string, unknown>) ?? {};
+  }
+
+  async saveCheckpoint(data: Record<string, unknown>) {
+    const payload = { ...((this.job.payload as Record<string, unknown>) ?? {}), checkpoint: { ...this.checkpoint, ...data } };
+    this.job = { ...this.job, payload: payload as Prisma.JsonValue };
+    await prisma.job.update({ where: { id: this.job.id }, data: { payload: payload as Prisma.InputJsonValue } });
   }
 
   /** Progress writes are throttled to one per second. */

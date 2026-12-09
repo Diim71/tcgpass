@@ -14,8 +14,15 @@ export const jobHandlers: Record<string, JobHandler> = {
   async SYNC_PRODUCTS(ctx) {
     const mode = (ctx.job.payload as { mode?: string })?.mode === "recent" ? "recent" : "full";
     const { admin } = await unauthenticated.admin(ctx.shop);
-    const result = await syncProducts(admin, ctx.shop, mode, (done, total, message) =>
-      ctx.progress(done, total, message),
+    const result = await syncProducts(
+      admin,
+      ctx.shop,
+      mode,
+      (done, total, message) => ctx.progress(done, total, message),
+      {
+        resumeId: ctx.checkpoint.bulkOperationId as string | undefined,
+        onStarted: (id) => ctx.saveCheckpoint({ bulkOperationId: id }),
+      },
     );
     await logActivity(ctx.shop, "system", "sync.products", `Synced ${result.products} products (${mode})`, { ...result });
     return {

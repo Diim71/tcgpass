@@ -12,5 +12,5 @@ COPY . .
 RUN npx prisma generate && npm run build && npm prune --omit=dev
 
 ENV NODE_ENV=production
-# Runs database migrations, then the background worker and the web server.
+# Runs database migrations, then the web server (which also runs background jobs).
 CMD ["npm", "run", "docker-start"]

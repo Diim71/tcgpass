@@ -1,11 +1,13 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
+import { onRequest } from "../lib/runner.server";
 import prisma from "../db.server";
 import { gql } from "../lib/sync.server";
 
 // inventory_levels/update: stock changes don't fire product webhooks, so
 // refresh the total quantity of the variant(s) behind this inventory item.
 export const action = async ({ request }: ActionFunctionArgs) => {
+  onRequest();
   const { shop, payload, admin } = await authenticate.webhook(request);
   if (!admin || !payload?.inventory_item_id) return new Response();
 

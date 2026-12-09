@@ -5,6 +5,10 @@ import { createReadableStreamFromReadable } from "@react-router/node";
 import { type EntryContext } from "react-router";
 import { isbot } from "isbot";
 import { addDocumentResponseHeaders } from "./shopify.server";
+import { enableInProcessRunner, onRequest } from "./lib/runner.server";
+
+// Background jobs run inside this server process (see runner.server.ts).
+enableInProcessRunner();
 
 export const streamTimeout = 5000;
 
@@ -15,6 +19,7 @@ export default async function handleRequest(
   reactRouterContext: EntryContext
 ) {
   addDocumentResponseHeaders(request, responseHeaders);
+  onRequest();
   const userAgent = request.headers.get("user-agent");
   const callbackName = isbot(userAgent ?? '')
     ? "onAllReady"
