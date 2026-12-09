@@ -62,7 +62,7 @@
     "graphql-config": "^5.1.1",
     "prettier": "^3.6.2",
     "typescript": "^5.9.3",
-    "vite": "^7.3.1",
+    "vite": "^8.3.7",
     "vitest": "^5.1.2"
   },
   "workspaces": {
