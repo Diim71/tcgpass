@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import prisma from "../db.server";
 import { enqueueJob } from "../lib/jobs.server";
 import { onRequest } from "../lib/runner.server";
+import { isPricingPaused } from "../lib/pricing/run.server";
 
 // Called nightly by .github/workflows/nightly.yml. Wakes the app and queues a
 // catch-up sync for every installed shop. Protected by CRON_SECRET.
@@ -40,7 +41,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       },
     );
     // Daily repricing runs after the sync (jobs run in the order they were queued).
-    if (await prisma.pricingProfile.count({ where: { shop, enabled: true } })) {
+    if (
+      !(await isPricingPaused(shop)) &&
+      (await prisma.pricingProfile.count({ where: { shop, enabled: true } }))
+    ) {
       await enqueueJob(
         shop,
         "UPDATE_PRICES",

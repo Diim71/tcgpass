@@ -502,3 +502,18 @@ export async function lineVariants(shop: string, productLineId: string) {
     p.variants.map((v) => ({ variantId: v.id, productId: p.id })),
   );
 }
+
+
+// ---------------------------------------------------------------------------
+// Store-wide pause
+// ---------------------------------------------------------------------------
+
+export async function isPricingPaused(shop: string): Promise<boolean> {
+  const state = await prisma.shopState.findUnique({ where: { shop }, select: { pricingPaused: true } });
+  return !!state?.pricingPaused;
+}
+
+export async function setPricingPaused(shop: string, paused: boolean, actor: string | null) {
+  const data = { pricingPaused: paused, pricingPausedAt: paused ? new Date() : null, pricingPausedBy: paused ? (actor ?? "staff") : null };
+  await prisma.shopState.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+}

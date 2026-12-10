@@ -18,13 +18,15 @@ import { pricingWithDefaults, PRICE_SOURCES } from "../lib/pricing/engine";
 import {
   lineVariants,
   lockVariants,
+  isPricingPaused,
+  setPricingPaused,
   unlockVariants,
 } from "../lib/pricing/run.server";
 import { formatDateTime } from "../lib/format";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { shop } = await requireAdmin(request);
-  const [lines, profiles, counts, linked, locks, runs, pending, running] =
+  const [lines, profiles, counts, linked, locks, runs, pending, running, state] =
     await Promise.all([
       prisma.productLine.findMany({
         where: { shop },
@@ -57,11 +59,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           status: { in: ["QUEUED", "PROCESSING"] },
         },
       }),
+      prisma.shopState.findUnique({ where: { shop } }),
     ]);
   const profileBy = new Map(profiles.map((p) => [p.productLineId, p]));
   const n = (rows: { productLineId: string | null; n: bigint }[], id: string) =>
     Number(rows.find((r) => r.productLineId === id)?.n ?? 0);
   return {
+    paused: state?.pricingPaused
+      ? { at: state.pricingPausedAt, by: state.pricingPausedBy }
+      : null,
     pending,
     running: running
       ? {
@@ -102,8 +108,29 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = String(form.get("intent"));
   const lineId = String(form.get("lineId") ?? "") || null;
 
+  if (intent === "pause" || intent === "resume") {
+    const paused = intent === "pause";
+    await setPricingPaused(shop, paused, actor);
+    await logActivity(
+      shop,
+      actor,
+      paused ? "pricing.paused" : "pricing.resumed",
+      paused ? "Paused automatic pricing" : "Turned automatic pricing back on",
+    );
+    return {
+      notice: paused
+        ? "Automatic pricing is paused. No price will change until you turn it back on."
+        : "Automatic pricing is back on.",
+    };
+  }
+
   if (intent === "run" || intent === "preview") {
     const dryRun = intent === "preview";
+    if (!dryRun && (await isPricingPaused(shop)))
+      return {
+        error:
+          "Automatic pricing is paused. Turn it back on to update prices.",
+      };
     await enqueueJob(
       shop,
       "UPDATE_PRICES",
@@ -188,6 +215,7 @@ export default function Pricing() {
   const result = useActionData<typeof action>();
   const busy = useNavigation().state === "submitting";
   const anyEnabled = data.lines.some((l) => l.enabled);
+  const paused = !!data.paused;
 
   return (
     <s-page heading="Pricing" inlineSize="large">
@@ -219,6 +247,23 @@ export default function Pricing() {
         </s-banner>
       )}
 
+      {data.paused && (
+        <s-banner tone="warning" heading="Automatic pricing is paused">
+          <s-paragraph>
+            Since {formatDateTime(data.paused.at)}
+            {data.paused.by ? ` (${data.paused.by})` : ""}. The daily update
+            doesn’t run, “Update prices” is off and approved changes aren’t
+            pushed to Shopify. You can still preview, and set prices by hand.
+          </s-paragraph>
+          <Form method="post">
+            <input type="hidden" name="intent" value="resume" />
+            <s-button type="submit" variant="primary" {...off(busy)}>
+              Turn automatic pricing back on
+            </s-button>
+          </Form>
+        </s-banner>
+      )}
+
       <s-section heading="Automatic pricing">
         <s-stack direction="block" gap="base">
           <s-paragraph>
@@ -240,11 +285,19 @@ export default function Pricing() {
               <s-button
                 type="submit"
                 variant="primary"
-                {...off(busy || !anyEnabled)}
+                {...off(busy || !anyEnabled || paused)}
               >
                 Update prices now
               </s-button>
             </Form>
+            {!paused && (
+              <Form method="post">
+                <input type="hidden" name="intent" value="pause" />
+                <s-button type="submit" tone="critical" {...off(busy)}>
+                  Pause all automatic pricing
+                </s-button>
+              </Form>
+            )}
           </s-stack>
           {!anyEnabled && (
             <s-text color="subdued">
@@ -301,7 +354,7 @@ export default function Pricing() {
                       >
                         Settings
                       </s-button>
-                      {l.enabled && (
+                      {l.enabled && !paused && (
                         <ActionButton
                           intent="run"
                           lineId={l.id}

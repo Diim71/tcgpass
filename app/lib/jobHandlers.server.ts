@@ -13,7 +13,7 @@ import { importCatalog } from "./catalog/import.server";
 import { matchExistingListings } from "./catalog/match.server";
 import { createProducts, type CreateRequest } from "./catalog/create.server";
 import { refreshUsdCad } from "./fx.server";
-import { decidePending, runPricing } from "./pricing/run.server";
+import { decidePending, isPricingPaused, runPricing } from "./pricing/run.server";
 import { GAME_LABELS } from "./catalog/templates";
 
 export const jobHandlers: Record<string, JobHandler> = {
@@ -127,6 +127,11 @@ export const jobHandlers: Record<string, JobHandler> = {
       dryRun?: boolean;
       productLineIds?: string[];
     };
+    if (!p.dryRun && (await isPricingPaused(ctx.shop)))
+      return {
+        status: "SKIPPED",
+        message: "Automatic pricing is paused: no price was changed",
+      };
     const { admin } = await unauthenticated.admin(ctx.shop);
     const {
       runId,
@@ -183,6 +188,12 @@ export const jobHandlers: Record<string, JobHandler> = {
 
   async APPLY_PRICE_CHANGES(ctx) {
     const p = ctx.job.payload as { ids: string[] | "ALL"; approve: boolean };
+    if (p.approve && (await isPricingPaused(ctx.shop)))
+      return {
+        status: "SKIPPED",
+        message:
+          "Automatic pricing is paused: the approved changes weren't applied (they still wait for approval)",
+      };
     const { admin } = await unauthenticated.admin(ctx.shop);
     const r = await decidePending(
       admin,

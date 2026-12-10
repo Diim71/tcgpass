@@ -15,6 +15,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import prisma from "../db.server";
 import { requireAdmin } from "../lib/admin.server";
 import { enqueueJob } from "../lib/jobs.server";
+import { isPricingPaused } from "../lib/pricing/run.server";
 import { formatDateTime, formatMoney } from "../lib/format";
 
 const PAGE_SIZE = 100;
@@ -114,6 +115,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (ids !== "ALL" && ids.length === 0)
     return { error: "Tick at least one change." };
   const approve = intent === "approve";
+  if (approve && (await isPricingPaused(shop)))
+    return {
+      error:
+        "Automatic pricing is paused. Turn it back on (Pricing page) to apply changes.",
+    };
   await enqueueJob(
     shop,
     "APPLY_PRICE_CHANGES",

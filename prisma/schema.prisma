@@ -44,6 +44,11 @@ model ShopState {
   productsSyncedAt    DateTime?
   collectionsSyncedAt DateTime?
   locationsSyncedAt   DateTime?
+  /// Store-wide stop for automatic pricing: no scheduled or manual price
+  /// update and no approved change is pushed to Shopify while it is on.
+  pricingPaused       Boolean   @default(false)
+  pricingPausedAt     DateTime?
+  pricingPausedBy     String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 }
