@@ -194,12 +194,15 @@ async function addProduct(
   cardId: number | null,
   condition = "NM",
   finish = "Holofoil",
+  extra: { title?: string; tags?: string[]; productType?: string } = {},
 ) {
   await prisma.product.create({
     data: {
       id: `gid://shopify/Product/9${n}`,
       shop: SHOP,
-      title: `Card ${n}`,
+      title: extra.title ?? `Card ${n}`,
+      tags: extra.tags ?? [],
+      productType: extra.productType ?? "",
       handle: `c${n}`,
       productLineId: lineId,
       variants: {
@@ -284,6 +287,17 @@ beforeAll(async () => {
   await addProduct(4, 11.99, 990_000_301, "LP"); // already right (14 × 85% = 11.90 -> 11.99) -> unchanged
   await addProduct(5, 3.0, null); // not linked to the catalog
   await addProduct(6, 1.0, 990_000_301, "MP"); // locked
+  // Never priced automatically, even though they are linked to priced cards:
+  await addProduct(7, 1.0, 990_000_301, "HP", "Holofoil", {
+    title: "Card 7 - Holo Rare - PSA 10",
+  }); // graded (title only)
+  await addProduct(8, 1.0, 990_000_301, "DMG", "Holofoil", {
+    title: "Card 8 slab",
+    tags: ["eBay Import", "Graded", "graded cards"],
+  }); // graded (tags)
+  await addProduct(9, 1.0, 990_000_302, "", "Holofoil", {
+    title: "Card 9 Booster Box",
+  }); // sealed (created by the app: no condition)
   await lockVariants(
     SHOP,
     [
@@ -322,6 +336,8 @@ describe("price update run", () => {
       locked: 1,
       noPrice: 1,
       notLinked: 1,
+      graded: 2,
+      sealed: 1,
     });
     expect(shopify.updates).toHaveLength(0);
   });
@@ -350,7 +366,7 @@ describe("price update run", () => {
       select: { id: true, price: true },
     });
     expect(prices.map((p) => Number(p.price))).toEqual([
-      14.49, 1, 5, 11.99, 3, 1,
+      14.49, 1, 5, 11.99, 3, 1, 1, 1, 1, // 7-9: graded and sealed, untouched
     ]);
   });
 

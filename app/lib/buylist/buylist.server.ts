@@ -6,6 +6,7 @@ import { usdToStoreRate } from "../fx.server";
 import { normalizeSearch } from "../catalog/tcgcsv.server";
 import { finishLabel, GAME_LABELS } from "../catalog/templates";
 import { pricingWithDefaults, type SourcePrices } from "../pricing/engine";
+import { isGradedListing } from "../pricing/eligibility";
 import { computeOffer, lineWithDefaults, type BuylistLineSettings, type Offer, type OfferResult } from "./offers";
 import { buylistWithDefaults, type BuylistSettingsData } from "./settings";
 
@@ -82,9 +83,10 @@ export async function loadOfferEnv(shop: string, cardIds: number[]): Promise<Off
   ]);
   const variants = await prisma.variant.findMany({
     where: { id: { in: links.map((l) => l.variantId!) } },
-    select: { id: true, inventoryQuantity: true },
+    select: { id: true, inventoryQuantity: true, product: { select: { title: true, tags: true, productType: true } } },
   });
-  const qty = new Map(variants.map((v) => [v.id, v.inventoryQuantity]));
+  // Stock counts raw copies only: a graded copy isn't the same item.
+  const qty = new Map(variants.filter((v) => !isGradedListing(v.product)).map((v) => [v.id, v.inventoryQuantity]));
   return {
     settings,
     lines,

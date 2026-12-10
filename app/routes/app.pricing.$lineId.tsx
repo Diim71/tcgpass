@@ -192,6 +192,8 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       ruleSkipped: 0,
       decreaseBlocked: 0,
       notLinked: 0,
+      sealed: 0,
+      graded: 0,
     };
     const planned = await computeChanges(
       shop,
@@ -585,7 +587,10 @@ export default function PricingLine() {
                 {result.preview.counts.locked} are locked,{" "}
                 {result.preview.counts.noPrice} have no TCGplayer price and{" "}
                 {result.preview.counts.notLinked} variants aren’t linked to the
-                catalog. Biggest changes first:
+                catalog.{" "}
+                {result.preview.counts.sealed + result.preview.counts.graded > 0 &&
+                  `${result.preview.counts.sealed} sealed and ${result.preview.counts.graded} graded products are left alone (only raw singles are priced). `}
+                Biggest changes first:
               </s-paragraph>
               {result.preview.rows.length > 0 && (
                 <s-table>

@@ -3,6 +3,7 @@
 // big changes for approval). Locked variants and missing prices are skipped.
 import type { Prisma } from "@prisma/client";
 import prisma from "../../db.server";
+import { pricingExclusion } from "./eligibility";
 import { gql, type AdminClient } from "../sync.server";
 import { usdToStoreRate } from "../fx.server";
 import { importCatalog } from "../catalog/import.server";
@@ -35,6 +36,8 @@ export interface RunCounts {
   ruleSkipped: number;
   decreaseBlocked: number;
   notLinked: number;
+  sealed: number; // never priced automatically
+  graded: number; // never priced automatically
 }
 
 const emptyCounts = (): RunCounts => ({
@@ -49,6 +52,8 @@ const emptyCounts = (): RunCounts => ({
   ruleSkipped: 0,
   decreaseBlocked: 0,
   notLinked: 0,
+  sealed: 0,
+  graded: 0,
 });
 
 export interface PlannedPrice {
@@ -74,7 +79,10 @@ export async function computeChanges(
     select: {
       id: true,
       title: true,
+      productType: true,
+      tags: true,
       productLineId: true,
+      productLine: { select: { kind: true } },
       variants: {
         select: { id: true, title: true, price: true, inventoryQuantity: true },
       },
@@ -105,6 +113,17 @@ export async function computeChanges(
     const settings = profiles.get(p.productLineId!)!;
     for (const v of p.variants) {
       const link = linkByVariant.get(v.id);
+      // Raw singles only: sealed products and graded cards are never repriced.
+      const excluded = pricingExclusion(
+        p,
+        link ? (cardById.get(link.cardId) ?? null) : null,
+        link?.condition ?? null,
+        p.productLine?.kind,
+      );
+      if (excluded) {
+        counts[excluded === "SEALED" ? "sealed" : "graded"]++;
+        continue;
+      }
       if (!link) {
         counts.notLinked++;
         continue;

@@ -167,6 +167,8 @@ export const jobHandlers: Record<string, JobHandler> = {
     if (c.noPrice)
       parts.push(`${c.noPrice} without a TCGplayer price (left as is)`);
     if (c.notLinked) parts.push(`${c.notLinked} not linked to the catalog`);
+    if (c.sealed || c.graded)
+      parts.push(`${c.sealed} sealed and ${c.graded} graded skipped`);
     if (c.failed) parts.push(`${c.failed} failed`);
     if (!p.dryRun)
       await logActivity(

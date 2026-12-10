@@ -189,7 +189,8 @@ export default function PriceChanges() {
             {data.run.counts.unchanged ?? 0} unchanged,{" "}
             {data.run.counts.locked ?? 0} locked, {data.run.counts.noPrice ?? 0}{" "}
             without a TCGplayer price, {data.run.counts.notLinked ?? 0} not
-            linked to the catalog.
+            linked to the catalog, {data.run.counts.sealed ?? 0} sealed and{" "}
+            {data.run.counts.graded ?? 0} graded left alone.
           </s-paragraph>
         </s-section>
       )}

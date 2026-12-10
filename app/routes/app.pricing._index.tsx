@@ -268,7 +268,9 @@ export default function Pricing() {
         <s-stack direction="block" gap="base">
           <s-paragraph>
             Prices follow TCGplayer, converted to CAD, with your rules per
-            product line. Only products linked to a catalog card can be priced
+            product line. Only raw single cards are priced: sealed products and
+            graded cards (PSA, CGC, BGS, TAG… in the title, a “Graded” tag or
+            product type) are never changed. Only products linked to a catalog card can be priced
             (see the Catalog page). Locked prices and prices set by hand are
             never changed, and a card without a TCGplayer price keeps its
             current price.
