@@ -68,6 +68,8 @@ export interface BuylistSettingsData {
   requestsEnabled: boolean;
   /** Paste a decklist / list of cards and get an offer for all of them. */
   decklistEnabled: boolean;
+  /** Set the Shopify cost (COGS) of cards added to inventory from what was paid, as a weighted average. */
+  recordCost: boolean;
 }
 
 export const EMAIL_PLACEHOLDERS = [
@@ -91,6 +93,7 @@ export const DEFAULT_BUYLIST_SETTINGS: BuylistSettingsData = {
   intro:
     "Search for your cards, pick the condition and add them to your list. Store credit pays more than cash. We review every submission and confirm the final amount when we receive your cards.",
   closedMessage: "Our buylist is closed for now. Please check back soon.",
+  recordCost: true,
   creditBonusPct: 25,
   maxQtyPerCard: 8,
   minSubmissionTotal: 0,

@@ -1,0 +1,25 @@
+api_version = "2026-10"
+
+[[extensions]]
+type = "ui_extension"
+name = "TCGPass buylist"
+handle = "pos-buylist"
+description = "Take card trade-ins at the counter, check prices and see a customer's store credit and trade-ins."
+
+# Smart grid tile and its modal: trade-ins and price checks.
+[[extensions.targeting]]
+target = "pos.home.tile.render"
+module = "./src/Tile.tsx"
+
+[[extensions.targeting]]
+target = "pos.home.modal.render"
+module = "./src/HomeModal.tsx"
+
+# Customer screen: store credit and trade-ins, with a button to start one.
+[[extensions.targeting]]
+target = "pos.customer-details.block.render"
+module = "./src/CustomerBlock.tsx"
+
+[[extensions.targeting]]
+target = "pos.customer-details.action.render"
+module = "./src/CustomerModal.tsx"

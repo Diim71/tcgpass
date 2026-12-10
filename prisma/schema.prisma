@@ -492,3 +492,10 @@ model BuylistRequest {
 
   @@index([shop, status])
 }
+
+/// In-store kiosk (tablet) settings, one row per shop.
+model KioskSettings {
+  shop      String   @id
+  settings  Json     @default("{}")
+  updatedAt DateTime @updatedAt
+}

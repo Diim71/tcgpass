@@ -23,6 +23,8 @@ export default function App() {
         <s-link href="/app/catalog">Catalog</s-link>
         <s-link href="/app/pricing">Pricing</s-link>
         <s-link href="/app/buylist">Buylist</s-link>
+        <s-link href="/app/picking">Picking sheets</s-link>
+        <s-link href="/app/kiosk">Kiosk</s-link>
         <s-link href="/app/inventory">Inventory</s-link>
         <s-link href="/app/tasks">Tasks</s-link>
         <s-link href="/app/activity">Activity log</s-link>

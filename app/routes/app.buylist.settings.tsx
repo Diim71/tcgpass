@@ -103,6 +103,7 @@ function readSettings(form: FormData, current: BuylistSettingsData) {
       .sort((a, b) => a - b),
     requestsEnabled: form.get("requestsEnabled") !== null,
     decklistEnabled: form.get("decklistEnabled") !== null,
+    recordCost: form.get("recordCost") !== null,
   };
   return { settings, errors };
 }
@@ -217,6 +218,7 @@ export default function BuylistSettings() {
             <s-text-field label="Store credit shares offered (%)" name="splitOptions" value={s.splitOptions.join(", ")} details="e.g. 25, 50, 75" />
             <s-checkbox label="Decklist builder: paste a list of cards and get an offer for all of them" name="decklistEnabled" {...on(s.decklistEnabled)} />
             <s-checkbox label="“Can’t find your card?” request form" name="requestsEnabled" {...on(s.requestsEnabled)} details="Requests show up on the Buylist page." />
+            <s-checkbox label="Record the cost of cards bought (COGS)" name="recordCost" {...on(s.recordCost)} details="When cards are added to inventory, the Shopify cost of each item becomes the average of what you paid for the copies in stock and the new ones. Store credit counts at its face value." />
           </s-stack>
         </s-section>
 

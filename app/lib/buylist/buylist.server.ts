@@ -147,11 +147,12 @@ const CARD_INCLUDE = { set: { select: { name: true } }, printings: true } as con
 /** Cards matching a search, with every finish/condition the store buys and its offer. */
 export async function searchBuylist(
   shop: string,
-  params: { q: string; game?: string; setId?: number | null; hotOnly?: boolean; page: number },
+  params: { q: string; game?: string; setId?: number | null; hotOnly?: boolean; page: number; staff?: boolean },
   pageSize = 24,
 ): Promise<{ cards: SearchCard[]; hasMore: boolean; games: string[] }> {
   const lines = await getBuylistLines(shop);
-  const visible = lines.filter((l) => !l.settings.hidden);
+  // Staff (POS) see every line and every condition, hidden or not.
+  const visible = params.staff ? lines : lines.filter((l) => !l.settings.hidden);
   const games = [...new Set(lines.map((l) => l.game))];
   if (!lines.length) return { cards: [], hasMore: false, games };
 
@@ -164,7 +165,7 @@ export async function searchBuylist(
   const scope: Prisma.CatalogCardWhereInput[] = lines.map((l) => ({
     game: l.game,
     isSealed: l.kind === "SEALED",
-    ...(visible.includes(l) && !l.settings.hotlistOnly && !params.hotOnly ? {} : { id: { in: hotIds } }),
+    ...(visible.includes(l) && (params.staff || !l.settings.hotlistOnly) && !params.hotOnly ? {} : { id: { in: hotIds } }),
   }));
   const where: Prisma.CatalogCardWhereInput = {
     OR: scope,
@@ -183,7 +184,7 @@ export async function searchBuylist(
   const env = await loadOfferEnv(shop, page.map((c) => c.id));
   const conditionsFor = (card: CardWithPrintings) => {
     if (card.isSealed) return [""];
-    const hidden = lineForCard(env.lines, card)?.settings.hiddenConditions ?? [];
+    const hidden = params.staff ? [] : (lineForCard(env.lines, card)?.settings.hiddenConditions ?? []);
     return ["NM", "LP", "MP", "HP", "DMG"].filter((c) => !hidden.includes(c));
   };
 

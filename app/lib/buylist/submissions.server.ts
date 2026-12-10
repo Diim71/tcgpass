@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import prisma from "../../db.server";
 import { gql, type AdminClient } from "../sync.server";
 import { createProducts } from "../catalog/create.server";
-import { lineTotal } from "./offers";
+import { lineTotal, unitCostPaid, weightedCost } from "./offers";
 import { getBuylistSettings, loadOfferEnv, offerFor } from "./buylist.server";
 import { sendBuylistEmail } from "./email.server";
 import type { EmailEvent } from "./settings";
@@ -328,11 +328,12 @@ export async function addToInventory(admin: AdminClient, shop: string, submissio
   const freshBy = new Map(fresh.map((l) => [key(l), l]));
   const variants = await prisma.variant.findMany({
     where: { id: { in: fresh.map((l) => l.variantId).filter((v): v is string => !!v) } },
-    select: { id: true, inventoryItemId: true },
+    select: { id: true, inventoryItemId: true, inventoryQuantity: true },
   });
   const itemOf = new Map(variants.map((v) => [v.id, v.inventoryItemId]));
 
   const changes: { inventoryItemId: string; locationId: string; delta: number }[] = [];
+  const paid = new Map<string, number>(); // inventory item -> total paid for the copies added
   const skipped: string[] = [];
   for (const i of items) {
     const link = freshBy.get(key(i));
@@ -341,9 +342,12 @@ export async function addToInventory(admin: AdminClient, shop: string, submissio
       skipped.push(`${i.name} (${i.condition || "sealed"})`);
       continue;
     }
+    const qty = i.acceptedQty ?? i.quantity;
     const existing = changes.find((c) => c.inventoryItemId === inventoryItemId);
-    if (existing) existing.delta += i.acceptedQty ?? i.quantity;
-    else changes.push({ inventoryItemId, locationId, delta: i.acceptedQty ?? i.quantity });
+    if (existing) existing.delta += qty;
+    else changes.push({ inventoryItemId, locationId, delta: qty });
+    const unit = unitCostPaid({ cashOffer: Number(i.cashOffer), creditOffer: Number(i.creditOffer) }, s);
+    paid.set(inventoryItemId, (paid.get(inventoryItemId) ?? 0) + unit * qty);
   }
   if (changes.length) {
     const data = await gql(admin, ADJUST, {
@@ -360,11 +364,20 @@ export async function addToInventory(admin: AdminClient, shop: string, submissio
   }
   await prisma.buylistSubmission.update({ where: { id: submissionId }, data: { inventoryAdded: true } });
   const added = changes.reduce((n, c) => n + c.delta, 0);
+  const costs = (await getBuylistSettings(shop)).recordCost
+    ? await recordCosts(admin, changes.map((c) => ({
+        inventoryItemId: c.inventoryItemId,
+        addQty: c.delta,
+        addCost: (paid.get(c.inventoryItemId) ?? 0) / c.delta,
+        oldQty: variants.find((v) => v.inventoryItemId === c.inventoryItemId)?.inventoryQuantity ?? 0,
+      })))
+    : { updated: 0, errors: [] as string[] };
+  errors.push(...costs.errors);
   await event(
     submissionId,
     actor,
     "INVENTORY",
-    `Added ${added} cards to inventory${created ? ` (${created} new products created)` : ""}${skipped.length ? `; not added: ${skipped.join(", ")}` : ""}`,
+    `Added ${added} cards to inventory${created ? ` (${created} new products created)` : ""}${costs.updated ? `; cost updated on ${costs.updated} items` : ""}${skipped.length ? `; not added: ${skipped.join(", ")}` : ""}`,
     { changes, skipped, errors } as Prisma.InputJsonValue,
   );
   // Keep the local mirror's stock in step until the next sync.
@@ -373,6 +386,47 @@ export async function addToInventory(admin: AdminClient, shop: string, submissio
     if (v) await prisma.variant.update({ where: { id: v.id }, data: { inventoryQuantity: { increment: c.delta } } });
   }
   return { added, created, skipped };
+}
+
+const ITEM_COSTS = `#graphql
+  query ItemCosts($ids: [ID!]!) {
+    nodes(ids: $ids) { ... on InventoryItem { id unitCost { amount } } }
+  }`;
+
+const SET_COST = `#graphql
+  mutation SetCost($id: ID!, $input: InventoryItemInput!) {
+    inventoryItemUpdate(id: $id, input: $input) {
+      inventoryItem { id }
+      userErrors { field message }
+    }
+  }`;
+
+/**
+ * Sets each item's Shopify cost to the weighted average of the copies already
+ * in stock and the ones just bought. A failure here never undoes the stock
+ * change: it is reported in the submission's history.
+ */
+async function recordCosts(admin: AdminClient, rows: { inventoryItemId: string; addQty: number; addCost: number; oldQty: number }[]) {
+  const errors: string[] = [];
+  let updated = 0;
+  if (!rows.length) return { updated, errors };
+  try {
+    const current = new Map<string, number | null>();
+    for (let i = 0; i < rows.length; i += 100) {
+      const data = await gql(admin, ITEM_COSTS, { ids: rows.slice(i, i + 100).map((r) => r.inventoryItemId) });
+      for (const n of data.nodes ?? []) if (n?.id) current.set(n.id, n.unitCost ? Number(n.unitCost.amount) : null);
+    }
+    for (const r of rows) {
+      const cost = weightedCost(r.oldQty, current.get(r.inventoryItemId) ?? null, r.addQty, r.addCost);
+      const data = await gql(admin, SET_COST, { id: r.inventoryItemId, input: { cost: cost.toFixed(2) } });
+      const errs = data.inventoryItemUpdate.userErrors as { message: string }[];
+      if (errs.length) errors.push(`Cost: ${errs.map((e) => e.message).join("; ")}`);
+      else updated++;
+    }
+  } catch (err) {
+    errors.push(`Cost not updated: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { updated, errors };
 }
 
 export async function addNote(shop: string, submissionId: string, note: string, actor: string) {

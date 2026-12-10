@@ -74,6 +74,7 @@ export async function sendBuylistEmail(
 ): Promise<void> {
   if (!settings.emails[event]?.enabled) return;
   const submission = await prisma.buylistSubmission.findUniqueOrThrow({ where: { id: submissionId }, include: { items: true } });
+  if (!submission.customerEmail) return; // walk-in trade-in at the counter without an email
   const { subject, body } = renderEmail(settings, event, emailValues(submission, settings, storeName));
   let result: { sent: boolean; reason?: string };
   try {

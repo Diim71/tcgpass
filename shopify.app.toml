@@ -6,7 +6,7 @@ embedded = true
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "read_products,write_products,read_inventory,write_inventory,read_locations,read_customers,write_customers,read_store_credit_accounts,write_store_credit_account_transactions,read_publications,write_publications"
+scopes = "read_products,write_products,read_inventory,write_inventory,read_locations,read_customers,write_customers,read_store_credit_accounts,write_store_credit_account_transactions,read_publications,write_publications,read_orders,read_draft_orders,write_draft_orders"
 
 [app_proxy]
 url = "https://tcgpass-b6su.onrender.com/proxy"

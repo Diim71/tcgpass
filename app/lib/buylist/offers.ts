@@ -151,6 +151,20 @@ export function submissionTotals(s: { paymentKind: string; cashTotal: number; cr
   return { credit, cash, total: cents(credit + cash), split: true };
 }
 
+/** What the store paid for one card of a line: cash, credit, or the blend of a split payout. */
+export function unitCostPaid(item: { cashOffer: number; creditOffer: number }, s: { paymentKind: string; creditShare?: number | null }) {
+  if (s.paymentKind !== "CREDIT") return item.cashOffer;
+  const share = s.creditShare ?? 100;
+  if (share >= 100) return item.creditOffer;
+  return cents((item.creditOffer * share + item.cashOffer * (100 - share)) / 100);
+}
+
+/** New average cost once `addQty` copies bought at `addCost` join `oldQty` copies at `oldCost`. */
+export function weightedCost(oldQty: number, oldCost: number | null, addQty: number, addCost: number) {
+  if (oldCost === null || oldQty <= 0) return cents(addCost);
+  return cents((oldQty * oldCost + addQty * addCost) / (oldQty + addQty));
+}
+
 type Num = number | string | { toString(): string };
 const num = (v: Num | null | undefined) => (v === null || v === undefined ? null : Number(v.toString()));
 
