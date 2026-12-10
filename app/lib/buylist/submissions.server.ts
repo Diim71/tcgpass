@@ -5,7 +5,7 @@ import prisma from "../../db.server";
 import { gql, type AdminClient } from "../sync.server";
 import { createProducts } from "../catalog/create.server";
 import { lineTotal } from "./offers";
-import { getBuylistSettings } from "./buylist.server";
+import { getBuylistSettings, loadOfferEnv, offerFor } from "./buylist.server";
 import { sendBuylistEmail } from "./email.server";
 import type { EmailEvent } from "./settings";
 
@@ -69,6 +69,25 @@ export async function editItems(shop: string, submissionId: string, edits: ItemE
   const s = await getSubmission(shop, submissionId);
   if (!EDITABLE.includes(s.status)) throw new Error("This submission can no longer be edited.");
   const changes: string[] = [];
+  // Re-grading a card recalculates its offer, unless staff typed a price too.
+  const regraded = edits.filter((e) => {
+    const item = s.items.find((i) => i.id === e.id);
+    return item && e.condition !== item.condition && cents(e.cashOffer) === Number(item.cashOffer) && cents(e.creditOffer) === Number(item.creditOffer);
+  });
+  if (regraded.length) {
+    const ids = regraded.map((e) => s.items.find((i) => i.id === e.id)!.cardId);
+    const [env, cards] = await Promise.all([
+      loadOfferEnv(shop, ids),
+      prisma.catalogCard.findMany({ where: { id: { in: ids } }, include: { set: { select: { name: true } }, printings: true } }),
+    ]);
+    for (const e of regraded) {
+      const item = s.items.find((i) => i.id === e.id)!;
+      const card = cards.find((c) => c.id === item.cardId);
+      const r = card ? offerFor(env, card, item.finish, e.condition) : { reject: "NO_PRICE" as const };
+      e.cashOffer = "reject" in r ? 0 : r.cash;
+      e.creditOffer = "reject" in r ? 0 : r.credit;
+    }
+  }
   for (const e of edits) {
     const item = s.items.find((i) => i.id === e.id);
     if (!item) continue;
@@ -92,7 +111,7 @@ export async function editItems(shop: string, submissionId: string, edits: ItemE
   return changes.length;
 }
 
-export async function changePayment(shop: string, submissionId: string, paymentTypeId: string, detail: string, actor: string) {
+export async function changePayment(shop: string, submissionId: string, paymentTypeId: string, detail: string, actor: string, creditShare: number | null = null) {
   const s = await getSubmission(shop, submissionId);
   if (!EDITABLE.includes(s.status)) throw new Error("The payment can no longer be changed.");
   const settings = await getBuylistSettings(shop);
@@ -100,9 +119,16 @@ export async function changePayment(shop: string, submissionId: string, paymentT
   if (!p) throw new Error("Unknown payment type");
   await prisma.buylistSubmission.update({
     where: { id: submissionId },
-    data: { paymentTypeId: p.id, paymentLabel: p.label, paymentKind: p.kind, paymentDetail: detail.trim() || null },
+    data: {
+      paymentTypeId: p.id,
+      paymentLabel: p.label,
+      paymentKind: p.kind,
+      paymentDetail: detail.trim() || null,
+      creditShare: p.kind === "CREDIT" && creditShare !== null && creditShare > 0 && creditShare < 100 ? Math.round(creditShare) : null,
+    },
   });
-  await event(submissionId, actor, "PAYMENT_CHANGED", `Payment changed from ${s.paymentLabel} to ${p.label}`);
+  const share = p.kind === "CREDIT" && creditShare && creditShare < 100 ? ` (${Math.round(creditShare)}% credit, rest cash)` : "";
+  await event(submissionId, actor, "PAYMENT_CHANGED", `Payment changed from ${s.paymentLabel} to ${p.label}${share}`);
 }
 
 const TRANSITIONS: Record<string, { from: string[]; to: string; email?: EmailEvent; message: string; stamp?: "approvedAt" | "receivedAt" }> = {
@@ -159,7 +185,8 @@ export async function ensureCustomer(admin: AdminClient, s: { customerId: string
 }
 
 export interface PayoutInput {
-  amount: number; // what is paid; defaults to the total for the payment type
+  amount: number; // what is paid; for a split payout, the store credit part
+  cashAmount?: number; // split payout only: the cash part, paid by staff and recorded
   method?: string; // for cash/other: "Cash", "e-Transfer"…
   reference?: string;
   notifyCustomer?: boolean; // Shopify's own store credit email
@@ -172,6 +199,8 @@ export interface PayoutInput {
 export async function payout(admin: AdminClient, shop: string, submissionId: string, input: PayoutInput, actor: string, currency = "CAD") {
   const s = await getSubmission(shop, submissionId);
   if (!(input.amount > 0)) throw new Error("The amount must be more than 0.");
+  const split = s.paymentKind === "CREDIT" && s.creditShare !== null;
+  const cashPart = split ? Math.max(0, cents(input.cashAmount ?? 0)) : 0;
   const claimed = await prisma.buylistSubmission.updateMany({
     where: { id: submissionId, shop, status: { in: ["APPROVED", "RECEIVED"] } },
     data: { status: "PAYING" },
@@ -203,6 +232,7 @@ export async function payout(admin: AdminClient, shop: string, submissionId: str
       const tx = data.storeCreditAccountCredit.storeCreditAccountTransaction;
       payoutData = {
         kind: "CREDIT",
+        ...(split ? { cashAmount: cashPart, method: input.method || "Cash", reference: input.reference || null } : {}),
         transactionId: tx.id,
         accountId: tx.account?.id,
         balanceAfter: tx.account?.balance?.amount,
@@ -212,13 +242,13 @@ export async function payout(admin: AdminClient, shop: string, submissionId: str
     } else {
       payoutData = { kind: s.paymentKind, method: input.method || s.paymentLabel, reference: input.reference || null, paidBy: actor };
     }
-    await finishPayout(submissionId, input.amount, payoutData, customerId, actor, s.paymentKind === "CREDIT"
-      ? `Paid ${input.amount.toFixed(2)} $ in Shopify store credit`
+    await finishPayout(submissionId, input.amount + cashPart, payoutData, customerId, actor, s.paymentKind === "CREDIT"
+      ? `Paid ${input.amount.toFixed(2)} $ in Shopify store credit${split ? ` and ${cashPart.toFixed(2)} $ by ${input.method || "Cash"}` : ""}`
       : `Paid ${input.amount.toFixed(2)} $ by ${payoutData.method}${input.reference ? ` (ref. ${input.reference})` : ""}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (sent) {
-      await event(submissionId, actor, "PAYOUT_UNCERTAIN", `Store credit may or may not have been issued (${message}). Check the customer's store credit in Shopify, then mark it as paid or not paid.`, { previousStatus: s.status, amount: input.amount });
+      await event(submissionId, actor, "PAYOUT_UNCERTAIN", `Store credit may or may not have been issued (${message}). Check the customer's store credit in Shopify, then mark it as paid or not paid.`, { previousStatus: s.status, amount: input.amount, cashAmount: cashPart });
       throw new Error(`We couldn't confirm the store credit (${message}). Check the customer's store credit in Shopify before doing anything else.`);
     }
     await prisma.buylistSubmission.update({ where: { id: submissionId }, data: { status: s.status } });
@@ -240,9 +270,9 @@ async function finishPayout(submissionId: string, amount: number, payoutData: Re
 export async function resolvePaying(admin: AdminClient | null, shop: string, submissionId: string, paid: boolean, actor: string) {
   const s = await getSubmission(shop, submissionId);
   if (s.status !== "PAYING") throw new Error("This submission isn't waiting for a payout check.");
-  const pending = [...s.events].reverse().find((e) => e.type === "PAYOUT_UNCERTAIN")?.data as { previousStatus?: string; amount?: number } | null;
+  const pending = [...s.events].reverse().find((e) => e.type === "PAYOUT_UNCERTAIN")?.data as { previousStatus?: string; amount?: number; cashAmount?: number } | null;
   if (paid) {
-    const amount = pending?.amount ?? (s.paymentKind === "CREDIT" ? Number(s.creditTotal) : Number(s.cashTotal));
+    const amount = pending?.amount !== undefined ? pending.amount + (pending.cashAmount ?? 0) : s.paymentKind === "CREDIT" ? Number(s.creditTotal) : Number(s.cashTotal);
     await finishPayout(submissionId, amount, { kind: s.paymentKind, confirmedManually: true, paidBy: actor }, s.customerId, actor, `Marked as paid (${amount.toFixed(2)} $) after checking Shopify`);
     await notify(admin, shop, submissionId, "COMPLETED");
   } else {

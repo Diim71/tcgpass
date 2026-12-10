@@ -1,11 +1,12 @@
 import type { Prisma } from "@prisma/client";
-import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Form, useLoaderData, useSearchParams } from "react-router";
+import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
+import { Form, useLoaderData, useNavigation, useSearchParams } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import prisma from "../db.server";
 import { requireAdmin } from "../lib/admin.server";
 import { getBuylistSettings } from "../lib/buylist/buylist.server";
 import { STATUS_LABELS } from "../lib/buylist/settings";
+import { submissionSummary } from "../lib/buylist/offers";
 import { formatDateTime, formatMoney } from "../lib/format";
 import { GAME_LABELS } from "../lib/catalog/templates";
 
@@ -47,7 +48,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ...(Number.isInteger(n) && n > 0 ? [{ number: n }] : []),
     ];
   }
-  const [subs, total, counts, settings, lines, configs, hotCount] = await Promise.all([
+  const showDone = url.searchParams.get("requests") === "all";
+  const [subs, total, counts, settings, lines, configs, hotCount, requests] = await Promise.all([
     prisma.buylistSubmission.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -61,6 +63,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     prisma.productLine.findMany({ where: { shop, game: { in: ["POKEMON", "ONE_PIECE"] } }, orderBy: { priority: "asc" } }),
     prisma.buylistLineConfig.findMany({ where: { shop } }),
     prisma.buylistHotlistItem.count({ where: { shop } }),
+    prisma.buylistRequest.findMany({ where: { shop, ...(showDone ? {} : { status: "OPEN" }) }, orderBy: { createdAt: "desc" }, take: 50 }),
   ]);
   const handle = shop.replace(".myshopify.com", "");
   return {
@@ -71,6 +74,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     counts: Object.fromEntries(counts.map((c) => [c.status, c._count])) as Record<string, number>,
     open: settings.open,
     hotCount,
+    showDone,
+    requestsEnabled: settings.requestsEnabled,
+    requests: requests.map((r) => ({ id: r.id, name: r.name, email: r.email, cards: r.cards, notes: r.notes, status: r.status, createdAt: r.createdAt })),
     standaloneUrl: `${(process.env.SHOPIFY_APP_URL ?? "").replace(/\/$/, "")}/buylist/${handle}`,
     lines: lines.map((l) => ({
       id: l.id,
@@ -85,12 +91,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       customerName: s.customerName,
       customerEmail: s.customerEmail,
       status: s.status,
-      paymentLabel: s.paymentLabel,
-      total: s.paidAmount !== null ? Number(s.paidAmount) : s.paymentKind === "CREDIT" ? Number(s.creditTotal) : Number(s.cashTotal),
+      paymentLabel: submissionSummary(s).label,
+      total: submissionSummary(s).total,
       items: s._count.items,
       createdAt: s.createdAt,
     })),
   };
+};
+
+export const action = async ({ request }: ActionFunctionArgs) => {
+  const { shop } = await requireAdmin(request);
+  const form = await request.formData();
+  const id = String(form.get("requestId") ?? "");
+  const status = form.get("intent") === "reopen" ? "OPEN" : "DONE";
+  await prisma.buylistRequest.updateMany({ where: { id, shop }, data: { status } });
+  return { ok: true };
 };
 
 const off = (b: boolean) => (b ? { disabled: true } : {});
@@ -104,6 +119,7 @@ export default function Buylist() {
     setParams(p);
   };
   const noLines = !data.lines.some((l) => l.enabled);
+  const busy = useNavigation().state === "submitting";
 
   return (
     <s-page heading="Buylist" inlineSize="large">
@@ -131,6 +147,35 @@ export default function Buylist() {
           </s-paragraph>
         </s-stack>
       </s-section>
+
+      {(data.requests.length > 0 || data.showDone) && (
+        <s-section heading={`“Can’t find my card” requests (${data.requests.length})`}>
+          <s-stack direction="block" gap="base">
+            {data.requests.map((r) => (
+              <s-box key={r.id} padding="base" border="base" borderRadius="base">
+                <s-stack direction="block" gap="small-200">
+                  <s-stack direction="inline" gap="base" alignItems="center">
+                    <s-text type="strong">{r.name}</s-text>
+                    <s-link href={`mailto:${r.email}`}>{r.email}</s-link>
+                    <s-text color="subdued">{formatDateTime(r.createdAt)}</s-text>
+                    {r.status === "DONE" && <s-badge>Done</s-badge>}
+                  </s-stack>
+                  <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>{r.cards}</pre>
+                  {r.notes && <s-text color="subdued">{r.notes}</s-text>}
+                  <Form method="post">
+                    <input type="hidden" name="requestId" value={r.id} />
+                    <input type="hidden" name="intent" value={r.status === "DONE" ? "reopen" : "done"} />
+                    <s-button type="submit" variant="tertiary" {...off(busy)}>
+                      {r.status === "DONE" ? "Reopen" : "Mark as done"}
+                    </s-button>
+                  </Form>
+                </s-stack>
+              </s-box>
+            ))}
+            <s-link href={data.showDone ? "/app/buylist" : "/app/buylist?requests=all"}>{data.showDone ? "Hide done requests" : "Show done requests"}</s-link>
+          </s-stack>
+        </s-section>
+      )}
 
       <s-section heading="Product lines">
         {data.lines.length === 0 ? (

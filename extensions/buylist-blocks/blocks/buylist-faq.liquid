@@ -1,0 +1,92 @@
+{{ 'buylist-blocks.css' | asset_url | stylesheet_tag }}
+<div class="tcgpb tcgpb-faq">
+  <h2>{{ block.settings.heading | escape }}</h2>
+  {% for i in (1..6) %}
+    {% assign q = 'q' | append: i %}{% assign a = 'a' | append: i %}
+    {% if block.settings[q] != blank %}
+      <details><summary>{{ block.settings[q] | escape }}</summary>{{ block.settings[a] }}</details>
+    {% endif %}
+  {% endfor %}
+</div>
+{% schema %}
+{
+  "name": "Buylist FAQ",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Buylist FAQ"
+    },
+    {
+      "type": "text",
+      "id": "q1",
+      "label": "Question 1",
+      "default": "How do I get paid?"
+    },
+    {
+      "type": "richtext",
+      "id": "a1",
+      "label": "Answer 1",
+      "default": "<p>Choose cash or store credit when you send your list. Store credit pays more and works online and in store.</p>"
+    },
+    {
+      "type": "text",
+      "id": "q2",
+      "label": "Question 2",
+      "default": "What condition should I choose?"
+    },
+    {
+      "type": "richtext",
+      "id": "a2",
+      "label": "Answer 2",
+      "default": "<p>Near Mint cards look new. Lightly Played cards have small marks. We check every card and adjust the offer if the condition is different.</p>"
+    },
+    {
+      "type": "text",
+      "id": "q3",
+      "label": "Question 3",
+      "default": "How do I send my cards?"
+    },
+    {
+      "type": "richtext",
+      "id": "a3",
+      "label": "Answer 3",
+      "default": "<p>Bring them to the store, or follow the instructions in your confirmation email.</p>"
+    },
+    {
+      "type": "text",
+      "id": "q4",
+      "label": "Question 4",
+      "default": "How long does it take?"
+    },
+    {
+      "type": "richtext",
+      "id": "a4",
+      "label": "Answer 4",
+      "default": "<p>We review trade-ins within a few days and email you at every step.</p>"
+    },
+    {
+      "type": "text",
+      "id": "q5",
+      "label": "Question 5"
+    },
+    {
+      "type": "richtext",
+      "id": "a5",
+      "label": "Answer 5"
+    },
+    {
+      "type": "text",
+      "id": "q6",
+      "label": "Question 6"
+    },
+    {
+      "type": "richtext",
+      "id": "a6",
+      "label": "Answer 6"
+    }
+  ]
+}
+{% endschema %}

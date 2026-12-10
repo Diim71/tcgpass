@@ -4,6 +4,7 @@
 import type { BuylistItem, BuylistSubmission } from "@prisma/client";
 import prisma from "../../db.server";
 import { finishLabel } from "../catalog/templates";
+import { submissionSummary } from "./offers";
 import { fillTemplate, type BuylistSettingsData, type EmailEvent } from "./settings";
 
 export function trackingUrl(shop: string, token: string): string {
@@ -28,7 +29,8 @@ export function emailValues(
       return `${qty} × ${i.name}${i.number ? ` (${i.number})` : ""}, ${i.setName}${finish ? `, ${finish}` : ""}${i.condition ? `, ${i.condition}` : ""}: ${money(each * qty)}`;
     })
     .join("\n");
-  const total = submission.paidAmount !== null ? Number(submission.paidAmount) : kind === "CREDIT" ? Number(submission.creditTotal) : Number(submission.cashTotal);
+  const summary = submissionSummary(submission);
+  const total = summary.total;
   return {
     customerName: submission.customerName,
     number: String(submission.number),
@@ -36,7 +38,7 @@ export function emailValues(
     cashTotal: money(Number(submission.cashTotal)),
     creditTotal: money(Number(submission.creditTotal)),
     total: money(total),
-    paymentType: submission.paymentLabel,
+    paymentType: summary.label,
     dropOff: submission.dropOffLabel ?? "",
     items,
     trackingUrl: trackingUrl(submission.shop, submission.token),

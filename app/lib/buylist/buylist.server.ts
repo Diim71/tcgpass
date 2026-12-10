@@ -181,7 +181,11 @@ export async function searchBuylist(
   });
   const page = found.slice(0, pageSize);
   const env = await loadOfferEnv(shop, page.map((c) => c.id));
-  const conditionsFor = (card: CardWithPrintings) => (card.isSealed ? [""] : ["NM", "LP", "MP", "HP", "DMG"]);
+  const conditionsFor = (card: CardWithPrintings) => {
+    if (card.isSealed) return [""];
+    const hidden = lineForCard(env.lines, card)?.settings.hiddenConditions ?? [];
+    return ["NM", "LP", "MP", "HP", "DMG"].filter((c) => !hidden.includes(c));
+  };
 
   const cards: SearchCard[] = page.map((c) => {
     const options: SearchCard["options"] = [];
@@ -275,6 +279,8 @@ export async function viewCart(shop: string, token: string, items: CartItem[]): 
     const ok = !("reject" in r);
     const offer = ok ? (r as Offer) : null;
     let problem = ok ? null : REJECT_TEXT[(r as { reject: string }).reject];
+    if (ok && it.condition && lineForCard(env.lines, card)?.settings.hiddenConditions.includes(it.condition))
+      problem = "We don't buy this card in this condition online.";
     if (offer?.maxQty && it.quantity > offer.maxQty) problem = `We buy at most ${offer.maxQty} of this card.`;
     return {
       ...it,
@@ -339,6 +345,8 @@ export interface SubmitInput {
   agreed: boolean;
   signature: string;
   customerId: string | null;
+  /** Split payout: % of the value in store credit (store credit payment types only). */
+  creditShare?: number | null;
 }
 
 export async function nextSubmissionNumber(shop: string): Promise<number> {
@@ -365,6 +373,12 @@ export async function submitCart(
   if (payment?.min && total < payment.min) errors.push(`${payment.label} needs a total of at least ${payment.min.toFixed(2)} $.`);
   if (payment?.max && total > payment.max) errors.push(`${payment.label} is limited to ${payment.max.toFixed(2)} $.`);
   if (payment?.customerField && !input.paymentDetail.trim()) errors.push(`Enter your ${payment.customerField}.`);
+  let creditShare: number | null = null;
+  if (input.creditShare !== null && input.creditShare !== undefined && input.creditShare < 100) {
+    if (payment?.kind !== "CREDIT" || !settings.allowSplit || !settings.splitOptions.includes(input.creditShare))
+      errors.push("Choose a store credit share from the list.");
+    else creditShare = input.creditShare;
+  }
   const dropOffs = settings.dropOffOptions.filter((d) => d.enabled);
   const dropOff = dropOffs.find((d) => d.id === input.dropOffId) ?? (dropOffs.length === 1 ? dropOffs[0] : null);
   if (dropOffs.length && !dropOff) errors.push("Choose how you'll bring us the cards.");
@@ -388,6 +402,7 @@ export async function submitCart(
           paymentLabel: payment!.label,
           paymentKind: payment!.kind,
           paymentDetail: input.paymentDetail.trim() || null,
+          creditShare,
           dropOffLabel: dropOff?.label ?? null,
           agreementName: input.signature.trim() || null,
           agreedAt: new Date(),
@@ -415,7 +430,7 @@ export async function submitCart(
             create: {
               actor: "customer",
               type: "SUBMITTED",
-              message: `Submitted ${view.count} cards: ${view.cashTotal.toFixed(2)} $ cash or ${view.creditTotal.toFixed(2)} $ credit, ${payment!.label} chosen`,
+              message: `Submitted ${view.count} cards: ${view.cashTotal.toFixed(2)} $ cash or ${view.creditTotal.toFixed(2)} $ credit, ${payment!.label}${creditShare !== null ? ` (${creditShare}% credit, ${100 - creditShare}% cash)` : ""} chosen`,
               data: { agreement: settings.agreementText, signature: input.signature.trim() },
             },
           },

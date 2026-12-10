@@ -417,6 +417,8 @@ model BuylistSubmission {
   paymentLabel   String
   paymentKind    String // CREDIT | CASH | OTHER
   paymentDetail  String? // e.g. the e-Transfer email
+  /// Split payout: this % of the value in store credit, the rest in cash. null = all in the chosen type.
+  creditShare    Int?
   dropOffLabel   String?
   agreementName  String?
   agreedAt       DateTime?
@@ -473,4 +475,20 @@ model BuylistEvent {
   createdAt    DateTime          @default(now())
 
   @@index([submissionId])
+}
+
+// A customer asking us to buy cards they couldn't find in the buylist search.
+model BuylistRequest {
+  id         String   @id @default(cuid())
+  shop       String
+  name       String
+  email      String
+  cards      String // what they want to sell, as they typed it
+  notes      String?
+  status     String   @default("OPEN") // OPEN | DONE
+  staffNotes String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([shop, status])
 }

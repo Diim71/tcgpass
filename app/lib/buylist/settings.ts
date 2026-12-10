@@ -60,6 +60,14 @@ export interface BuylistSettingsData {
   emails: Record<EmailEvent, EmailTemplate>;
   /** Email address the store is notified at when a submission comes in. */
   notifyEmail: string;
+  /** Let customers who choose store credit take part of it in cash. */
+  allowSplit: boolean;
+  /** % of the value in store credit a customer can pick, e.g. [25, 50, 75]. */
+  splitOptions: number[];
+  /** "Can't find your card?" form. */
+  requestsEnabled: boolean;
+  /** Paste a decklist / list of cards and get an offer for all of them. */
+  decklistEnabled: boolean;
 }
 
 export const EMAIL_PLACEHOLDERS = [
@@ -146,6 +154,10 @@ export const DEFAULT_BUYLIST_SETTINGS: BuylistSettingsData = {
     },
   },
   notifyEmail: "",
+  allowSplit: false,
+  splitOptions: [25, 50, 75],
+  requestsEnabled: true,
+  decklistEnabled: true,
 };
 
 export function buylistWithDefaults(saved: unknown): BuylistSettingsData {
@@ -158,6 +170,7 @@ export function buylistWithDefaults(saved: unknown): BuylistSettingsData {
     paymentTypes: Array.isArray(s.paymentTypes) && s.paymentTypes.length ? s.paymentTypes : base.paymentTypes,
     dropOffOptions: Array.isArray(s.dropOffOptions) ? s.dropOffOptions : base.dropOffOptions,
     emails: { ...base.emails, ...(s.emails ?? {}) },
+    splitOptions: Array.isArray(s.splitOptions) ? s.splitOptions.filter((x) => x > 0 && x < 100) : base.splitOptions,
   };
 }
 

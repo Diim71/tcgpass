@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import prisma from "../app/db.server";
-import { computeOffer, DEFAULT_LINE_SETTINGS, lineTotal, type BuylistLineSettings, type OfferContext } from "../app/lib/buylist/offers";
+import { computeOffer, DEFAULT_LINE_SETTINGS, lineTotal, submissionTotals, type BuylistLineSettings, type OfferContext } from "../app/lib/buylist/offers";
 import { DEFAULT_PRICING, type PriceInput } from "../app/lib/pricing/engine";
 import { addToCart, loadCart, saveCart, searchBuylist, submitCart, viewCart } from "../app/lib/buylist/buylist.server";
 import { editItems, payout, resolvePaying, transition } from "../app/lib/buylist/submissions.server";
 import { h, handleStorefront } from "../app/lib/buylist/storefront.server";
+import { parseDecklistLine } from "../app/lib/buylist/decklist.server";
 import type { AdminClient } from "../app/lib/sync.server";
 
 const input = (over: Partial<PriceInput> = {}): PriceInput => ({
@@ -74,6 +75,7 @@ const CARD_CHEAP = 990_000_402;
 async function cleanup() {
   await prisma.buylistSubmission.deleteMany({ where: { shop: SHOP } });
   await prisma.buylistCart.deleteMany({ where: { shop: SHOP } });
+  await prisma.buylistRequest.deleteMany({ where: { shop: SHOP } });
   await prisma.buylistHotlistItem.deleteMany({ where: { shop: SHOP } });
   await prisma.buylistLineConfig.deleteMany({ where: { shop: SHOP } });
   await prisma.buylistSettings.deleteMany({ where: { shop: SHOP } });
@@ -88,7 +90,7 @@ beforeAll(async () => {
     create: { pair: "USDCAD", rate: 1.4, asOf: new Date() },
     update: { rate: 1.4 },
   });
-  await prisma.catalogSet.create({ data: { id: SET_ID, game: "POKEMON", name: "Buy Set", fullName: "Buy Set", cardCount: 2 } });
+  await prisma.catalogSet.create({ data: { id: SET_ID, game: "POKEMON", name: "Buy Set", fullName: "Buy Set", code: "BYS", cardCount: 2 } });
   for (const [id, name, market] of [
     [CARD, "Zapdozer", 10],
     [CARD_CHEAP, "Zapdozer Jr", 0.1],
@@ -283,5 +285,78 @@ describe("storefront pages", () => {
     const page = await get("");
     expect("html" in page && page.html).toContain("closed");
     await prisma.buylistSettings.delete({ where: { shop: SHOP } });
+  });
+});
+
+describe("buylist extras", () => {
+  const sf = { shop: SHOP, base: "/apps/buylist", customerId: null, storeName: "Test store" };
+  const post = (path: string, fields: Record<string, string>) =>
+    handleStorefront(new Request(`https://x${sf.base}/${path}`, { method: "POST", body: new URLSearchParams(fields) }), sf, path);
+  const html = (r: Awaited<ReturnType<typeof handleStorefront>>) => ("html" in r ? r.html : "");
+
+  it("reads decklist lines in the usual formats", () => {
+    expect(parseDecklistLine("4 Charizard ex OBF 125")).toMatchObject({ qty: 4, name: "Charizard ex", setCode: "OBF", number: "125" });
+    expect(parseDecklistLine("2x Pikachu 58/102")).toMatchObject({ qty: 2, name: "Pikachu", number: "58/102" });
+    expect(parseDecklistLine("4xOP01-001 Roronoa Zoro")).toMatchObject({ qty: 4, name: "Roronoa Zoro", number: "OP01-001" });
+    expect(parseDecklistLine("Mew VMAX x3")).toMatchObject({ qty: 3, name: "Mew VMAX", number: null });
+    expect(parseDecklistLine("1 Boss's Orders PAL 172")).toMatchObject({ name: "Boss's Orders", setCode: "PAL", number: "172" });
+    expect(parseDecklistLine("Pokémon: 12")).toBeNull();
+    expect(parseDecklistLine("")).toBeNull();
+  });
+
+  it("prices a pasted list and adds the ticked cards", async () => {
+    const r = await post("decklist", { intent: "decklist", list: "3 Zapdozer BYS 401\n1 Not A Real Card 999/999" });
+    expect(html(r)).toContain("1 of 2 lines found");
+    expect(html(r)).toContain(`${CARD}|Holofoil|NM`);
+    const added = await post("decklist", { intent: "addMany", use_0: "1", opt_0: `${CARD}|Holofoil|LP`, qty_0: "3", opt_1: "", qty_1: "1" });
+    if (!("redirect" in added)) throw new Error("expected a redirect");
+    const c = new URL(added.redirect, "https://x").searchParams.get("c")!;
+    expect((await loadCart(SHOP, c)).items).toEqual([{ cardId: CARD, finish: "Holofoil", condition: "LP", quantity: 3 }]);
+  });
+
+  it("hides conditions from customers but lets staff use them", async () => {
+    await prisma.buylistLineConfig.updateMany({ where: { shop: SHOP }, data: { settings: { hiddenConditions: ["DMG", "HP"] } } });
+    const r = await searchBuylist(SHOP, { q: "zapdozer", page: 1 });
+    expect(r.cards[0].options.map((o) => o.condition)).toEqual(["NM", "LP", "MP"]);
+    const { token } = await loadCart(SHOP, null);
+    await saveCart(token, [{ cardId: CARD, finish: "Holofoil", condition: "DMG", quantity: 1 }]);
+    expect((await viewCart(SHOP, token, (await loadCart(SHOP, token)).items)).lines[0].problem).toMatch(/condition/);
+
+    // Staff re-grade NM -> HP: the offer is recalculated (HP 40% of 7.245 = 2.898 -> 2.85).
+    await saveCart(token, [{ cardId: CARD, finish: "Holofoil", condition: "NM", quantity: 1 }]);
+    const sub = await submitCart(SHOP, token, details);
+    if (!sub.ok) throw new Error(sub.errors.join());
+    const item = await prisma.buylistItem.findFirstOrThrow({ where: { submissionId: sub.submission.id } });
+    await editItems(SHOP, sub.submission.id, [{ id: item.id, acceptedQty: 1, condition: "HP", cashOffer: 7.2, creditOffer: 9 }], "staff");
+    const after = await prisma.buylistItem.findUniqueOrThrow({ where: { id: item.id } });
+    expect([after.condition, Number(after.cashOffer), Number(after.creditOffer)]).toEqual(["HP", 2.85, 3.55]);
+    await prisma.buylistLineConfig.updateMany({ where: { shop: SHOP }, data: { settings: {} } });
+  });
+
+  it("splits store credit and cash when allowed", async () => {
+    expect(submissionTotals({ paymentKind: "CREDIT", cashTotal: 40, creditTotal: 50, creditShare: 50 })).toEqual({ credit: 25, cash: 20, total: 45, split: true });
+    const { token } = await loadCart(SHOP, null);
+    await saveCart(token, [{ cardId: CARD, finish: "Holofoil", condition: "NM", quantity: 1 }]);
+    const refused = await submitCart(SHOP, token, { ...details, creditShare: 50 });
+    expect(refused.ok).toBe(false); // splitting is off by default
+    await prisma.buylistSettings.create({ data: { shop: SHOP, settings: { allowSplit: true, splitOptions: [50] } } });
+    const ok = await submitCart(SHOP, token, { ...details, creditShare: 50 });
+    if (!ok.ok) throw new Error(ok.errors.join());
+    expect((await prisma.buylistSubmission.findUniqueOrThrow({ where: { id: ok.submission.id } })).creditShare).toBe(50);
+    await prisma.buylistSettings.delete({ where: { shop: SHOP } });
+  });
+
+  it("takes missing-card requests and serves the theme block data", async () => {
+    const bad = await post("request", { intent: "request", name: "", email: "x", cards: "" });
+    expect(html(bad)).toContain("Enter your name.");
+    await post("request", { intent: "request", name: "Kim", email: "kim@example.com", cards: "Japanese Pikachu promo" });
+    expect(await prisma.buylistRequest.count({ where: { shop: SHOP, status: "OPEN" } })).toBe(1);
+
+    await prisma.buylistHotlistItem.create({ data: { shop: SHOP, cardId: CARD, finish: "", bonusPct: 10 } });
+    const hot = await handleStorefront(new Request(`https://x${sf.base}/api/hotlist`), sf, "api/hotlist");
+    expect("json" in hot && hot.json).toMatchObject({ items: [{ id: CARD, name: "Zapdozer" }] });
+    const bySet = await handleStorefront(new Request(`https://x${sf.base}?set=${SET_ID}`), sf, "");
+    expect(html(bySet)).toContain("Buy Set");
+    expect(html(bySet)).toContain("Zapdozer");
   });
 });

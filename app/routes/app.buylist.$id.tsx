@@ -5,7 +5,7 @@ import prisma from "../db.server";
 import { requireAdmin } from "../lib/admin.server";
 import { getBuylistSettings } from "../lib/buylist/buylist.server";
 import { trackingUrl } from "../lib/buylist/email.server";
-import { lineTotal } from "../lib/buylist/offers";
+import { lineTotal, submissionSummary } from "../lib/buylist/offers";
 import {
   addNote,
   addToInventory,
@@ -47,6 +47,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       customerNotes: s.customerNotes,
       staffNotes: s.staffNotes,
       cashTotal: Number(s.cashTotal),
+      creditShare: s.creditShare,
+      split: submissionSummary(s),
       creditTotal: Number(s.creditTotal),
       paidAmount: s.paidAmount === null ? null : Number(s.paidAmount),
       payout: s.payout as Record<string, unknown> | null,
@@ -106,13 +108,15 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       return { notice: "Done." };
     }
     if (intent === "payment") {
-      await changePayment(shop, id, String(form.get("paymentTypeId")), String(form.get("paymentDetail") ?? ""), who);
+      const share = Number(form.get("creditShare") ?? 100);
+      await changePayment(shop, id, String(form.get("paymentTypeId")), String(form.get("paymentDetail") ?? ""), who, share > 0 && share < 100 ? share : null);
       return { notice: "Payment type changed." };
     }
     if (intent === "pay") {
       const amount = num(form.get("amount"));
-      await payout(admin, shop, id, { amount, method: String(form.get("method") ?? ""), reference: String(form.get("reference") ?? ""), notifyCustomer: form.get("notifyCustomer") !== null }, who);
-      return { notice: `Paid ${formatMoney(amount)}.` };
+      const cashAmount = form.get("cashAmount") === null ? undefined : num(form.get("cashAmount"));
+      await payout(admin, shop, id, { amount, cashAmount, method: String(form.get("method") ?? ""), reference: String(form.get("reference") ?? ""), notifyCustomer: form.get("notifyCustomer") !== null }, who);
+      return { notice: `Paid ${formatMoney(amount + (cashAmount ?? 0))}.` };
     }
     if (intent === "paidYes" || intent === "paidNo") {
       await resolvePaying(admin, shop, id, intent === "paidYes", who);
@@ -152,7 +156,7 @@ export default function Submission() {
   const busy = useNavigation().state === "submitting";
   const editable = ["SUBMITTED", "APPROVED", "RECEIVED"].includes(s.status);
   const payable = ["APPROVED", "RECEIVED"].includes(s.status);
-  const total = s.paymentKind === "CREDIT" ? s.creditTotal : s.cashTotal;
+  const total = s.split.split ? s.split.credit : s.paymentKind === "CREDIT" ? s.creditTotal : s.cashTotal;
 
   const submitIntent = (formId: string, intent: string) => {
     const el = document.getElementById(formId) as HTMLFormElement | null;
@@ -222,7 +226,7 @@ export default function Submission() {
           <s-stack direction="block" gap="small-200">
             <s-text type="strong">Payment</s-text>
             <s-text>
-              {s.paymentLabel}: {formatMoney(total)}
+              {s.split.label}: {formatMoney(s.split.total)}
             </s-text>
             <s-text color="subdued">
               Cash {formatMoney(s.cashTotal)} · Credit {formatMoney(s.creditTotal)}
@@ -388,13 +392,14 @@ export default function Submission() {
                     <s-paragraph>Pay the customer yourself, then record it here.</s-paragraph>
                   )}
                   <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="base">
-                    <s-number-field label="Amount (CAD)" name="amount" value={total.toFixed(2)} step={0.01} min={0} />
-                    {s.paymentKind !== "CREDIT" && <s-text-field label="Paid by" name="method" value={s.paymentLabel} />}
-                    {s.paymentKind !== "CREDIT" && <s-text-field label="Reference (optional)" name="reference" />}
+                    <s-number-field label={s.split.split ? "Store credit (CAD)" : "Amount (CAD)"} name="amount" value={total.toFixed(2)} step={0.01} min={0} />
+                    {s.split.split && <s-number-field label="Cash part, paid by you (CAD)" name="cashAmount" value={s.split.cash.toFixed(2)} step={0.01} min={0} />}
+                    {(s.paymentKind !== "CREDIT" || s.split.split) && <s-text-field label="Paid by" name="method" value={s.split.split ? "Cash" : s.paymentLabel} />}
+                    {(s.paymentKind !== "CREDIT" || s.split.split) && <s-text-field label="Reference (optional)" name="reference" />}
                     {s.paymentKind === "CREDIT" && <s-checkbox label="Shopify also emails the customer about the credit" name="notifyCustomer" {...on(true)} />}
                   </s-grid>
                   <s-button type="submit" variant="primary" {...off(busy)}>
-                    {s.paymentKind === "CREDIT" ? "Issue store credit" : "Record payment"}
+                    {s.split.split ? "Issue store credit and record the cash" : s.paymentKind === "CREDIT" ? "Issue store credit" : "Record payment"}
                   </s-button>
                 </s-stack>
               </Form>
@@ -404,7 +409,7 @@ export default function Submission() {
           {editable && (
             <Form method="post">
               <input type="hidden" name="intent" value="payment" />
-              <s-grid gridTemplateColumns="1fr 2fr auto" gap="base" alignItems="end">
+              <s-grid gridTemplateColumns="1fr 1fr 2fr auto" gap="base" alignItems="end">
                 <s-select label="Change the payment type" name="paymentTypeId" value={s.paymentTypeId}>
                   {paymentTypes.map((p) => (
                     <s-option key={p.id} value={p.id}>
@@ -412,6 +417,7 @@ export default function Submission() {
                     </s-option>
                   ))}
                 </s-select>
+                <s-number-field label="% in store credit" name="creditShare" value={String(s.creditShare ?? 100)} min={1} max={100} details="Credit types only. Below 100 = the rest in cash." />
                 <s-text-field label="Payment detail" name="paymentDetail" value={s.paymentDetail ?? ""} />
                 <s-button type="submit" {...off(busy)}>
                   Change

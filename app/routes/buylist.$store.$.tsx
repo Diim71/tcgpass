@@ -13,6 +13,7 @@ async function serve(request: Request, store: string | undefined, splat: string 
   const storeName = await getStoreName(null, shop);
   const result = await handleStorefront(request, { shop, base: `/buylist/${store}`, customerId: null, storeName }, splat ?? "");
   if ("redirect" in result) return new Response(null, { status: 303, headers: { Location: result.redirect } });
+  if ("json" in result) return Response.json(result.json, { headers: { "Cache-Control": "public, max-age=300" } });
   return new Response(standaloneDocument(result.title, storeName, result.html), {
     status: result.status ?? 200,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" },

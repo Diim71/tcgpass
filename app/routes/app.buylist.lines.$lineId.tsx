@@ -100,6 +100,7 @@ function readSettings(form: FormData) {
     creditBonusPct: optNum(form.get("creditBonusPct")),
     roundTo: Math.max(0.01, optNum(form.get("roundTo")) ?? base.roundTo),
     maxQty: optNum(form.get("maxQty")),
+    hiddenConditions: CONDITIONS.filter((c) => form.get(`hide_${c}`) !== null),
     rules: rules.map((r) => ({ id: r.id, name: r.name, criteria: r.criteria, action: r.action })),
   };
   return { settings, enabled: form.get("enabled") !== null, errors };
@@ -250,9 +251,15 @@ export default function BuylistLine() {
                 <s-text type="strong">Condition (% of the Near Mint offer)</s-text>
                 <s-grid gridTemplateColumns="repeat(5, 1fr)" gap="base">
                   {CONDITIONS.map((c) => (
-                    <s-number-field key={c} label={`${c} (${CONDITION_NAMES[c]})`} name={`pct_${c}`} value={String(s.conditionPercent[c as Condition])} min={0} max={100} />
+                    <s-stack key={c} direction="block" gap="small-200">
+                      <s-number-field label={`${c} (${CONDITION_NAMES[c]})`} name={`pct_${c}`} value={String(s.conditionPercent[c as Condition])} min={0} max={100} />
+                      <s-checkbox label="Hide from customers" name={`hide_${c}`} {...on(s.hiddenConditions.includes(c))} />
+                    </s-stack>
                   ))}
                 </s-grid>
+                <s-text color="subdued">
+                  Hidden conditions aren’t offered to customers, but staff can still grade a card with them when reviewing a trade-in (the offer is recalculated).
+                </s-text>
               </>
             )}
           </s-stack>

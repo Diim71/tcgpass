@@ -95,6 +95,14 @@ function readSettings(form: FormData, current: BuylistSettingsData) {
     dropOffOptions,
     emails,
     notifyEmail,
+    allowSplit: form.get("allowSplit") !== null,
+    splitOptions: String(form.get("splitOptions") ?? "")
+      .split(/[,\s]+/)
+      .map((x) => Math.round(Number(x)))
+      .filter((x) => x > 0 && x < 100)
+      .sort((a, b) => a - b),
+    requestsEnabled: form.get("requestsEnabled") !== null,
+    decklistEnabled: form.get("decklistEnabled") !== null,
   };
   return { settings, errors };
 }
@@ -195,6 +203,20 @@ export default function BuylistSettings() {
                 <s-option value="VALUE">Value</s-option>
               </s-select>
             </s-grid>
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Customer options">
+          <s-stack direction="block" gap="base">
+            <s-checkbox
+              label="Let customers split store credit and cash"
+              name="allowSplit"
+              {...on(s.allowSplit)}
+              details="A customer who picks store credit can take part of the value in cash, e.g. 50% credit and 50% cash."
+            />
+            <s-text-field label="Store credit shares offered (%)" name="splitOptions" value={s.splitOptions.join(", ")} details="e.g. 25, 50, 75" />
+            <s-checkbox label="Decklist builder: paste a list of cards and get an offer for all of them" name="decklistEnabled" {...on(s.decklistEnabled)} />
+            <s-checkbox label="“Can’t find your card?” request form" name="requestsEnabled" {...on(s.requestsEnabled)} details="Requests show up on the Buylist page." />
           </s-stack>
         </s-section>
 

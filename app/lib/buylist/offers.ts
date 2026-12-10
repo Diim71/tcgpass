@@ -34,6 +34,8 @@ export interface BuylistLineSettings {
   creditBonusPct: number | null; // null = the shop-wide credit bonus
   roundTo: number; // offers are rounded down to a multiple of this
   maxQty: number | null; // null = the shop-wide limit
+  /** Conditions customers can't choose (staff can still grade cards with them). */
+  hiddenConditions: string[];
   rules: BuylistRule[];
 }
 
@@ -47,6 +49,7 @@ export const DEFAULT_LINE_SETTINGS: BuylistLineSettings = {
   creditBonusPct: null,
   roundTo: 0.05,
   maxQty: null,
+  hiddenConditions: [],
   rules: [],
 };
 
@@ -59,6 +62,7 @@ export function lineWithDefaults(saved: unknown): BuylistLineSettings {
     ...s,
     conditionPercent: { ...base.conditionPercent, ...(s.conditionPercent ?? {}) },
     rules: Array.isArray(s.rules) ? s.rules : [],
+    hiddenConditions: Array.isArray(s.hiddenConditions) ? s.hiddenConditions : [],
   };
 }
 
@@ -135,6 +139,31 @@ export function computeOffer(input: PriceInput, ctx: OfferContext): OfferResult 
 export function lineTotal(item: { cashOffer: number; creditOffer: number; quantity: number; acceptedQty?: number | null }, kind: string) {
   const qty = item.acceptedQty ?? item.quantity;
   return cents((kind === "CREDIT" ? item.creditOffer : item.cashOffer) * qty);
+}
+
+/** What a submission pays: all credit, all cash, or a split between the two. */
+export function submissionTotals(s: { paymentKind: string; cashTotal: number; creditTotal: number; creditShare?: number | null }) {
+  if (s.paymentKind !== "CREDIT") return { credit: 0, cash: s.cashTotal, total: s.cashTotal, split: false };
+  const share = s.creditShare ?? null;
+  if (share === null || share >= 100) return { credit: s.creditTotal, cash: 0, total: s.creditTotal, split: false };
+  const credit = cents((s.creditTotal * share) / 100);
+  const cash = cents((s.cashTotal * (100 - share)) / 100);
+  return { credit, cash, total: cents(credit + cash), split: true };
+}
+
+type Num = number | string | { toString(): string };
+const num = (v: Num | null | undefined) => (v === null || v === undefined ? null : Number(v.toString()));
+
+/** The total to show for a submission (what was paid once it's paid) and how it's paid. */
+export function submissionSummary(s: { paymentKind: string; paymentLabel: string; cashTotal: Num; creditTotal: Num; creditShare?: number | null; paidAmount?: Num | null }) {
+  const t = submissionTotals({ paymentKind: s.paymentKind, cashTotal: num(s.cashTotal)!, creditTotal: num(s.creditTotal)!, creditShare: s.creditShare });
+  const paid = num(s.paidAmount);
+  const fmt = (v: number) => `${v.toFixed(2)} $`;
+  return {
+    ...t,
+    total: paid ?? t.total,
+    label: t.split ? `${s.paymentLabel} ${fmt(t.credit)} + cash ${fmt(t.cash)} (${s.creditShare}% credit)` : s.paymentLabel,
+  };
 }
 
 export { CONDITIONS };

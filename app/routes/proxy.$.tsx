@@ -39,6 +39,7 @@ async function serve(request: Request, splat: string | undefined) {
 
   const result = await handleStorefront(request, { shop: session.shop, base, customerId, customer, storeName }, splat ?? "");
   if ("redirect" in result) return new Response(null, { status: 303, headers: { Location: result.redirect } });
+  if ("json" in result) return Response.json(result.json, { headers: { "Cache-Control": "public, max-age=300" } });
   return liquid(result.html, { status: result.status ?? 200, layout: true });
 }
 

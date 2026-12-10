@@ -1,0 +1,14 @@
+.tcgpb{max-width:var(--page-width,1200px);margin:0 auto;padding:32px 16px}
+.tcgpb h2{margin:0 0 8px}
+.tcgpb-banner{display:flex;gap:24px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-radius:12px;padding:28px}
+.tcgpb-banner p{margin:4px 0 0;max-width:60ch}
+.tcgpb-btn{display:inline-block;padding:12px 20px;border-radius:999px;font-weight:600;text-decoration:none}
+.tcgpb-row{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(160px,1fr);gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}
+.tcgpb-card{scroll-snap-align:start;border:1px solid rgba(0,0,0,.08);border-radius:10px;padding:10px;text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:4px;background:#fff}
+.tcgpb-card img{width:100%;aspect-ratio:5/7;object-fit:contain;background:#f5f5f5;border-radius:6px}
+.tcgpb-muted{opacity:.7;font-size:13px}
+.tcgpb-hot{display:inline-block;background:#d93025;color:#fff;border-radius:4px;padding:0 6px;font-size:11px;font-weight:700;width:max-content}
+.tcgpb-sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.tcgpb-set{border:1px solid rgba(0,0,0,.1);border-radius:10px;padding:14px;text-decoration:none;color:inherit}
+.tcgpb-faq details{border-bottom:1px solid rgba(0,0,0,.1);padding:12px 0}
+.tcgpb-faq summary{cursor:pointer;font-weight:600}

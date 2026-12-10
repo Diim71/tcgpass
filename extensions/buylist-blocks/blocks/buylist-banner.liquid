@@ -1,0 +1,26 @@
+{{ 'buylist-blocks.css' | asset_url | stylesheet_tag }}
+<div class="tcgpb">
+  <div class="tcgpb-banner" style="background:{{ block.settings.background }};color:{{ block.settings.text_color }}">
+    <div>
+      <h2>{{ block.settings.heading | escape }}</h2>
+      {% if block.settings.text != blank %}<p>{{ block.settings.text }}</p>{% endif %}
+    </div>
+    <a class="tcgpb-btn" href="{{ block.settings.url | default: '/apps/buylist' }}" style="background:{{ block.settings.button_color }};color:{{ block.settings.button_text_color }}">{{ block.settings.button_label | escape }}</a>
+  </div>
+</div>
+{% schema %}
+{
+  "name": "Buylist banner",
+  "target": "section",
+  "settings": [
+    { "type": "text", "id": "heading", "label": "Heading", "default": "Sell us your cards" },
+    { "type": "richtext", "id": "text", "label": "Text", "default": "<p>Get an instant offer in cash or store credit. Store credit pays more.</p>" },
+    { "type": "text", "id": "button_label", "label": "Button label", "default": "Start selling" },
+    { "type": "url", "id": "url", "label": "Button link (empty = the buylist)" },
+    { "type": "color", "id": "background", "label": "Background", "default": "#111111" },
+    { "type": "color", "id": "text_color", "label": "Text", "default": "#ffffff" },
+    { "type": "color", "id": "button_color", "label": "Button", "default": "#ffcc00" },
+    { "type": "color", "id": "button_text_color", "label": "Button text", "default": "#111111" }
+  ]
+}
+{% endschema %}
