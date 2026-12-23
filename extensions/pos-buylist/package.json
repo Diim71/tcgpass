@@ -6,6 +6,6 @@
   "dependencies": {
     "@preact/signals": "^2.3.1",
     "@shopify/ui-extensions": "2026.10.x",
-    "preact": "^10.27.2"
+    "preact": "^11.2.0"
   }
 }
